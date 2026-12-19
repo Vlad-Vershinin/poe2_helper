@@ -130,3 +130,141 @@ export interface WeaponHistoryEntry {
   dps: DpsBreakdown;
   timestamp: number;
 }
+
+// ---------- Профиль персонажа и сравнение брони ----------
+
+export type GearSlot =
+  | "helmet"
+  | "bodyArmour"
+  | "gloves"
+  | "boots"
+  | "belt"
+  | "amulet"
+  | "ring1"
+  | "ring2"
+  | "offhand";
+
+export interface ItemRequirements {
+  level: number;
+  strength: number;
+  dexterity: number;
+  intelligence: number;
+}
+
+export interface GearItem {
+  name: string;
+  baseType: string;
+  itemClass: string;
+  slot: GearSlot;
+  rarity: Rarity;
+  itemLevel: number | null;
+  quality: number;
+  sockets: number;
+  emptySockets: number;
+  corrupted: boolean;
+  requirements: ItemRequirements;
+  armour: number;
+  evasion: number;
+  energyShield: number;
+  blockChance: number;
+  life: number;
+  mana: number;
+  spirit: number;
+  fireRes: number;
+  coldRes: number;
+  lightningRes: number;
+  chaosRes: number;
+  movementSpeed: number;
+  strength: number;
+  dexterity: number;
+  intelligence: number;
+  rarityFind: number;
+  mods: string[];
+  rawText: string | null;
+}
+
+export interface CharacterConfig {
+  name: string;
+  resPenalty: number;
+  resCap: number;
+  chaosCap: number;
+  baseFireRes: number;
+  baseColdRes: number;
+  baseLightningRes: number;
+  baseChaosRes: number;
+  baseStr: number;
+  baseDex: number;
+  baseInt: number;
+}
+
+export interface CharacterProfile {
+  config: CharacterConfig;
+  slots: Partial<Record<GearSlot, GearItem>>;
+}
+
+export interface CharacterTotals {
+  armour: number;
+  evasion: number;
+  energyShield: number;
+  life: number;
+  mana: number;
+  spirit: number;
+  strength: number;
+  dexterity: number;
+  intelligence: number;
+  movementSpeed: number;
+  rarityFind: number;
+  fireResUncapped: number;
+  coldResUncapped: number;
+  lightningResUncapped: number;
+  chaosResUncapped: number;
+  fireResCapped: number;
+  coldResCapped: number;
+  lightningResCapped: number;
+  chaosResCapped: number;
+  fireGap: number;
+  coldGap: number;
+  lightningGap: number;
+  chaosGap: number;
+  equippedCount: number;
+}
+
+export type AlertSeverity = "critical" | "warning" | "positive";
+
+export interface GapAlert {
+  severity: AlertSeverity;
+  title: string;
+  detail: string;
+  hint: string | null;
+}
+
+export type GearVerdict = "upgrade" | "upgradeWithGaps" | "sidegrade" | "downgrade";
+
+export interface GearDeltaSummary {
+  armour: number;
+  evasion: number;
+  energyShield: number;
+  life: number;
+  mana: number;
+  spirit: number;
+  movementSpeed: number;
+  fireRes: number;
+  coldRes: number;
+  lightningRes: number;
+  chaosRes: number;
+  strength: number;
+  dexterity: number;
+  intelligence: number;
+  rarityFind: number;
+}
+
+export interface GearSwapEvaluation {
+  slot: GearSlot;
+  before: CharacterTotals;
+  after: CharacterTotals;
+  delta: GearDeltaSummary;
+  alerts: GapAlert[];
+  verdict: GearVerdict;
+  verdictSummary: string;
+}
+

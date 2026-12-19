@@ -62,10 +62,9 @@ export function DpsForgePanel({
   const socketCount = simInput.sockets.length;
   const isDirty =
     simInput.targetQuality !== stats.quality ||
-    simInput.replaceExistingRunes ||
     simInput.extraIncPhysPct !== 0 ||
     simInput.extraIncApsPct !== 0 ||
-    simInput.sockets.some((s) => s.id !== "empty");
+    hasSimDelta;
 
   const applyQuickBuild = (quality: number, runeId: string, slots: number) => {
     const spec = findRune(runeId);

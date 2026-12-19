@@ -2,8 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
+  CharacterProfile,
+  CharacterTotals,
   DamageRange,
   DpsBreakdown,
+  GapAlert,
+  GearItem,
+  GearSlot,
+  GearSwapEvaluation,
+  GearVerdict,
   ParsedWeaponResponse,
   SocketableSpec,
   UpgradeSimulationInput,
@@ -103,6 +110,98 @@ export async function onClipboardNotice(
     return listen<string>("poe2:clipboard-notice", (e) => handler(e.payload));
   }
   return () => {};
+}
+
+export async function onClipboardGear(
+  handler: (item: GearItem) => void
+): Promise<UnlistenFn> {
+  if (isTauriRuntime()) {
+    return listen<GearItem>("poe2:clipboard-gear", (e) => handler(e.payload));
+  }
+  return () => {};
+}
+
+export async function parseGear(rawText: string): Promise<GearItem> {
+  if (isTauriRuntime()) {
+    return invoke<GearItem>("parse_gear_cmd", { rawText });
+  }
+  return previewParseGear(rawText);
+}
+
+export async function readClipboardGear(): Promise<GearItem> {
+  if (isTauriRuntime()) {
+    return invoke<GearItem>("read_clipboard_gear_cmd");
+  }
+  const text = await navigator.clipboard.readText();
+  return parseGear(text);
+}
+
+export function defaultCharacterProfile(): CharacterProfile {
+  return {
+    config: {
+      name: "Персонаж",
+      resPenalty: -60,
+      resCap: 75,
+      chaosCap: 75,
+      baseFireRes: 0,
+      baseColdRes: 0,
+      baseLightningRes: 0,
+      baseChaosRes: 0,
+      baseStr: 0,
+      baseDex: 0,
+      baseInt: 0,
+    },
+    slots: {},
+  };
+}
+
+const PREVIEW_PROFILE_KEY = "poe2_dps_forge_profile_v1";
+
+export async function getCharacterProfile(): Promise<CharacterProfile> {
+  if (isTauriRuntime()) {
+    return invoke<CharacterProfile>("get_character_profile_cmd");
+  }
+  try {
+    const raw = localStorage.getItem(PREVIEW_PROFILE_KEY);
+    if (raw) return JSON.parse(raw) as CharacterProfile;
+  } catch {
+    // ignore storage errors
+  }
+  return defaultCharacterProfile();
+}
+
+export async function saveCharacterProfile(profile: CharacterProfile): Promise<CharacterTotals> {
+  if (isTauriRuntime()) {
+    return invoke<CharacterTotals>("save_character_profile_cmd", { profile });
+  }
+  try {
+    localStorage.setItem(PREVIEW_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore storage errors
+  }
+  return previewCalculateTotals(profile);
+}
+
+export async function calculateCharacterTotals(profile: CharacterProfile): Promise<CharacterTotals> {
+  if (isTauriRuntime()) {
+    return invoke<CharacterTotals>("calculate_character_totals_cmd", { profile });
+  }
+  return previewCalculateTotals(profile);
+}
+
+export async function evaluateGearSwap(
+  profile: CharacterProfile,
+  targetSlot: GearSlot,
+  candidate: GearItem
+): Promise<GearSwapEvaluation> {
+  if (isTauriRuntime()) {
+    return invoke<GearSwapEvaluation>("evaluate_gear_swap_cmd", {
+      profile,
+      targetSlot,
+      candidate,
+    });
+  }
+  return previewEvaluateGearSwap(profile, targetSlot, candidate);
 }
 
 export function emptyWeaponStats(): WeaponStats {
@@ -309,19 +408,55 @@ function previewParseWeapon(raw: string): WeaponStats {
   const incApsMatches = [...raw.matchAll(/(\d+)%\s*(?:increased Attack Speed|повышение скорости атаки)/gi)];
   const localIncApsPct = incApsMatches.reduce((acc, m) => acc + Number(m[1]), 0);
   const phys = parseRange(/(?:Physical Damage|Физический урон):\s*(\d+)[-–—](\d+)/i);
-  const fire = parseRange(/(?:Fire Damage|Урон от огня):\s*(\d+)[-–—](\d+)/i);
-  const cold = parseRange(/(?:Cold Damage|Урон от холода):\s*(\d+)[-–—](\d+)/i);
-  const lightning = parseRange(/(?:Lightning Damage|Урон от молнии):\s*(\d+)[-–—](\d+)/i);
+  let fire = parseRange(/(?:Fire Damage|Урон от огня):\s*(\d+)[-–—](\d+)/i);
+  let cold = parseRange(/(?:Cold Damage|Урон от холода):\s*(\d+)[-–—](\d+)/i);
+  let lightning = parseRange(/(?:Lightning Damage|Урон от молнии):\s*(\d+)[-–—](\d+)/i);
   const chaos = parseRange(/(?:Chaos Damage|Урон хаосом):\s*(\d+)[-–—](\d+)/i);
+  const eleSum = raw.match(/(?:Elemental Damage|Урон от стихий):\s*([^\r\n]+)/i);
+  if (eleSum) {
+    for (const part of eleSum[1].split(",")) {
+      const m = part.match(/(\d+)[-–—](\d+)/);
+      if (!m) continue;
+      const r = { min: Number(m[1]), max: Number(m[2]) };
+      if (/\(fire\)|\(огонь\)/i.test(part) && fire.max === 0) fire = r;
+      else if (/\(cold\)|\(холод\)/i.test(part) && cold.max === 0) cold = r;
+      else if (/\(lightning\)|\(молния\)/i.test(part) && lightning.max === 0) lightning = r;
+    }
+  }
   const aps = apsMatch ? Number(apsMatch[1].replace(",", ".")) : 0;
   if (aps <= 0) {
     throw new Error("Предмет распознан, но у него нет урона и скорости атаки (похоже, это не оружие)");
   }
   const mods = raw
     .split("--------")
-    .slice(4)
+    .slice(2)
     .flatMap((s) => s.split(/\r?\n/).map((l) => l.trim()))
-    .filter((l) => l && !l.startsWith("{") && !l.startsWith("Item Level") && !l.startsWith("Уровень предмета"));
+    .filter(
+      (l) =>
+        l &&
+        !l.startsWith("{") &&
+        !/^(Item Level|Уровень предмета|Sockets|Гн[ёе]зда|Requires|Требуется|Requirements|Требования|Level:|Уровень:|Str:|Dex:|Int:|Сила:|Ловк|Инт:|Corrupted|Осквернено)/i.test(l)
+    );
+  const detectedRunes: WeaponStats["detectedRunes"] = [];
+  for (const l of mods) {
+    if (!/\((rune|руна)\)/i.test(l)) continue;
+    const clean = stripRollParens(l.replace(/\s*\([^)]*\)\s*$/g, ""));
+    const nums = [...clean.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((m) => Number(m[1].replace(",", ".")));
+    const lower = clean.toLowerCase();
+    if (lower.includes("%") && (lower.includes("physical") || lower.includes("физич"))) {
+      detectedRunes.push({ description: clean, incPhysPct: nums[0] ?? 0, fire: { ...Z }, cold: { ...Z }, lightning: { ...Z }, chaos: { ...Z } });
+    } else if (nums.length >= 2) {
+      const r = { min: nums[0], max: nums[1] };
+      detectedRunes.push({
+        description: clean,
+        incPhysPct: 0,
+        fire: lower.includes("fire") || lower.includes("огн") ? r : { ...Z },
+        cold: lower.includes("cold") || lower.includes("холод") ? r : { ...Z },
+        lightning: lower.includes("lightning") || lower.includes("молни") ? r : { ...Z },
+        chaos: lower.includes("chaos") || lower.includes("хаос") ? r : { ...Z },
+      });
+    }
+  }
 
   return {
     name,
@@ -341,9 +476,9 @@ function previewParseWeapon(raw: string): WeaponStats {
     attacksPerSecond: aps,
     critChance: critMatch ? Number(critMatch[1].replace(",", ".")) : 0,
     localIncPhysPct,
-    localIncPhysFromRunesPct: 0,
+    localIncPhysFromRunesPct: detectedRunes.reduce((a, r) => a + r.incPhysPct, 0),
     localIncApsPct,
-    detectedRunes: [],
+    detectedRunes,
     mods,
     warnings: [],
     rawText: raw,
@@ -362,3 +497,206 @@ const PREVIEW_RUNES: SocketableSpec[] = [
   { id: "storm", label: "Руна шторма (+1–20 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 20 }, flatChaos: Z, incApsPct: 0 },
   { id: "greater_storm", label: "Большая руна шторма (+1–30 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 30 }, flatChaos: Z, incApsPct: 0 },
 ];
+
+function stripRollParens(s: string): string {
+  return s.replace(/(\d)\([\d–—.,\s-]+\)/g, "$1");
+}
+
+function previewDetectSlot(itemClass: string): GearSlot | null {
+  const lower = itemClass.toLowerCase();
+  if (lower.includes("helmet") || lower.includes("шлем")) return "helmet";
+  if (lower.includes("body armour") || lower.includes("body armor") || lower.includes("доспех")) return "bodyArmour";
+  if (lower.includes("glove") || lower.includes("перчат") || lower.includes("рукавиц")) return "gloves";
+  if (lower.includes("boot") || lower.includes("обув") || lower.includes("сапог") || lower.includes("ботин")) return "boots";
+  if (lower.includes("belt") || lower.includes("пояс")) return "belt";
+  if (lower.includes("amulet") || lower.includes("амулет")) return "amulet";
+  if (lower.includes("ring") || lower.includes("кольц")) return "ring1";
+  if (lower.includes("shield") || lower.includes("щит") || lower.includes("buckler") || lower.includes("баклер") || lower.includes("foci") || lower === "focus" || lower.includes("фокус") || lower.includes("quiver") || lower.includes("колчан")) return "offhand";
+  return null;
+}
+
+function previewParseGear(raw: string): GearItem {
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const classLine = lines.find((l) => /^(Item Class|Класс предмета):/i.test(l));
+  const itemClass = classLine?.split(":")[1]?.trim() ?? "";
+  const slot = previewDetectSlot(itemClass);
+  if (!slot) throw new Error("Предмет распознан, но это не броня, бижутерия или предмет во вторую руку");
+  const rarityLine = lines.find((l) => /^(Rarity|Редкость):/i.test(l));
+  const rarityIdx = lines.findIndex((l) => /^(Rarity|Редкость):/i.test(l));
+  const name = rarityIdx >= 0 && lines[rarityIdx + 1] && lines[rarityIdx + 1] !== "--------" ? lines[rarityIdx + 1] : "Предмет";
+  const baseType = rarityIdx >= 0 && lines[rarityIdx + 2] && lines[rarityIdx + 2] !== "--------" ? lines[rarityIdx + 2] : name;
+  const rVal = rarityLine?.split(":")[1]?.trim().toLowerCase() ?? "";
+  const rarity = rVal.includes("unique") || rVal.includes("уник") ? "unique" : rVal.includes("rare") || rVal.includes("редк") ? "rare" : rVal.includes("magic") || rVal.includes("волш") ? "magic" : "normal";
+
+  const numOf = (re: RegExp) => {
+    const m = raw.match(re);
+    return m ? Number(m[1].replace(",", ".")) : 0;
+  };
+  const sockMatch = raw.match(/(?:Sockets|Гн[ёе]зда):\s*([^\r\n]+)/i);
+  const sockets = sockMatch ? sockMatch[1].trim().split(/\s+/).filter((t) => t === "S").length : 0;
+
+  let life = 0, mana = 0, spirit = 0, fireRes = 0, coldRes = 0, lightningRes = 0, chaosRes = 0;
+  let movementSpeed = 0, strength = 0, dexterity = 0, intelligence = 0, rarityFind = 0;
+  let runeLines = 0;
+  const mods: string[] = [];
+
+  for (const rawLine of lines) {
+    if (
+      rawLine === "--------" ||
+      rawLine.startsWith("{") ||
+      /^(Item Class|Класс предмета|Rarity|Редкость|Quality|Качество|Armour|Броня|Evasion|Уклонение|Показатель уклонения|Energy Shield|Энерг|Block|Шанс блока|Spirit|Дух|Sockets|Гн[ёе]зда|Item Level|Уровень предмета|Requires|Требуется|Requirements|Требования|Level:|Уровень:|Str:|Dex:|Int:|Сила:|Ловк|Инт:|Corrupted|Осквернено)/i.test(rawLine)
+    ) {
+      continue;
+    }
+    if (rawLine === name || rawLine === baseType) continue;
+    if (/\((rune|руна)\)/i.test(rawLine)) runeLines++;
+    mods.push(rawLine);
+    const clean = stripRollParens(rawLine.replace(/\s*\([^)]*\)\s*$/g, ""));
+    const lower = clean.toLowerCase();
+    const m = clean.match(/([+-]?\d+(?:[.,]\d+)?)/);
+    if (!m) continue;
+    const val = Number(m[1].replace(",", "."));
+    if ((lower.includes("to maximum life") || lower.includes("к максимуму здоровья")) && !lower.includes("%")) life += val;
+    else if ((lower.includes("to maximum mana") || lower.includes("к максимуму маны")) && !lower.includes("%")) mana += val;
+    else if ((lower.includes("to spirit") || lower.includes("к духу")) && !lower.includes("%")) spirit += val;
+    else if (lower.includes("increased movement speed") || lower.includes("скорости передвижения")) movementSpeed += val;
+    else if (lower.includes("rarity of items found") || lower.includes("редкости найденных предметов")) rarityFind += val;
+    else if (lower.includes("resistance") || lower.includes("сопротивлени")) {
+      if (lower.includes("maximum ") || lower.includes("максимальному")) continue;
+      if (lower.includes("all elemental") || lower.includes("всем стихиям")) {
+        fireRes += val; coldRes += val; lightningRes += val;
+      } else {
+        if (lower.includes("fire") || lower.includes("огн")) fireRes += val;
+        if (lower.includes("cold") || lower.includes("холод")) coldRes += val;
+        if (lower.includes("lightning") || lower.includes("молни")) lightningRes += val;
+        if (lower.includes("chaos") || lower.includes("хаос")) chaosRes += val;
+      }
+    } else if (lower.includes("to all attributes") || lower.includes("ко всем характеристикам")) {
+      strength += val; dexterity += val; intelligence += val;
+    } else {
+      if (lower.includes("strength") || lower.includes("к силе")) strength += val;
+      if (lower.includes("dexterity") || lower.includes("к ловкости")) dexterity += val;
+      if (lower.includes("intelligence") || lower.includes("к интеллекту")) intelligence += val;
+    }
+  }
+
+  return {
+    name,
+    baseType,
+    itemClass,
+    slot,
+    rarity,
+    itemLevel: numOf(/(?:Item Level|Уровень предмета):\s*(\d+)/i) || null,
+    quality: numOf(/(?:Quality|Качество):\s*\+?(\d+)%/i),
+    sockets,
+    emptySockets: Math.max(0, sockets - runeLines),
+    corrupted: /^(Corrupted|Осквернено)$/m.test(raw),
+    requirements: { level: 0, strength: 0, dexterity: 0, intelligence: 0 },
+    armour: numOf(/(?:Armour|Броня):\s*(\d+)/i),
+    evasion: numOf(/(?:Evasion Rating|Уклонение|Показатель уклонения):\s*(\d+)/i),
+    energyShield: numOf(/(?:Energy Shield|Энергетический щит|Энергощит):\s*(\d+)/i),
+    blockChance: numOf(/(?:Block chance|Chance to Block|Шанс блока):\s*(\d+)/i),
+    life, mana, spirit: spirit + numOf(/(?:Spirit|Дух):\s*(\d+)/i),
+    fireRes, coldRes, lightningRes, chaosRes,
+    movementSpeed, strength, dexterity, intelligence, rarityFind,
+    mods,
+    rawText: raw,
+  };
+}
+
+function previewCalculateTotals(profile: CharacterProfile): CharacterTotals {
+  const c = profile.config;
+  const t: CharacterTotals = {
+    armour: 0, evasion: 0, energyShield: 0, life: 0, mana: 0, spirit: 0,
+    strength: c.baseStr, dexterity: c.baseDex, intelligence: c.baseInt,
+    movementSpeed: 0, rarityFind: 0,
+    fireResUncapped: c.baseFireRes + c.resPenalty,
+    coldResUncapped: c.baseColdRes + c.resPenalty,
+    lightningResUncapped: c.baseLightningRes + c.resPenalty,
+    chaosResUncapped: c.baseChaosRes,
+    fireResCapped: 0, coldResCapped: 0, lightningResCapped: 0, chaosResCapped: 0,
+    fireGap: 0, coldGap: 0, lightningGap: 0, chaosGap: 0,
+    equippedCount: 0,
+  };
+  for (const item of Object.values(profile.slots)) {
+    if (!item) continue;
+    t.equippedCount++;
+    t.armour += item.armour; t.evasion += item.evasion; t.energyShield += item.energyShield;
+    t.life += item.life; t.mana += item.mana; t.spirit += item.spirit;
+    t.strength += item.strength; t.dexterity += item.dexterity; t.intelligence += item.intelligence;
+    t.movementSpeed += item.movementSpeed; t.rarityFind += item.rarityFind;
+    t.fireResUncapped += item.fireRes; t.coldResUncapped += item.coldRes;
+    t.lightningResUncapped += item.lightningRes; t.chaosResUncapped += item.chaosRes;
+  }
+  t.fireResCapped = Math.min(t.fireResUncapped, c.resCap);
+  t.coldResCapped = Math.min(t.coldResUncapped, c.resCap);
+  t.lightningResCapped = Math.min(t.lightningResUncapped, c.resCap);
+  t.chaosResCapped = Math.min(t.chaosResUncapped, c.chaosCap);
+  t.fireGap = Math.max(0, c.resCap - t.fireResUncapped);
+  t.coldGap = Math.max(0, c.resCap - t.coldResUncapped);
+  t.lightningGap = Math.max(0, c.resCap - t.lightningResUncapped);
+  t.chaosGap = Math.max(0, c.chaosCap - t.chaosResUncapped);
+  return t;
+}
+
+function previewEvaluateGearSwap(profile: CharacterProfile, targetSlot: GearSlot, candidate: GearItem): GearSwapEvaluation {
+  const before = previewCalculateTotals(profile);
+  const after = previewCalculateTotals({
+    ...profile,
+    slots: { ...profile.slots, [targetSlot]: candidate },
+  });
+  const delta = {
+    armour: after.armour - before.armour,
+    evasion: after.evasion - before.evasion,
+    energyShield: after.energyShield - before.energyShield,
+    life: after.life - before.life,
+    mana: after.mana - before.mana,
+    spirit: after.spirit - before.spirit,
+    movementSpeed: after.movementSpeed - before.movementSpeed,
+    fireRes: after.fireResUncapped - before.fireResUncapped,
+    coldRes: after.coldResUncapped - before.coldResUncapped,
+    lightningRes: after.lightningResUncapped - before.lightningResUncapped,
+    chaosRes: after.chaosResUncapped - before.chaosResUncapped,
+    strength: after.strength - before.strength,
+    dexterity: after.dexterity - before.dexterity,
+    intelligence: after.intelligence - before.intelligence,
+    rarityFind: after.rarityFind - before.rarityFind,
+  };
+  const alerts: GapAlert[] = [];
+  const cap = profile.config.resCap;
+  let hasCritGap = false;
+  for (const [label, bVal, aVal, aGap, bGap, rune] of [
+    ["Огонь", before.fireResUncapped, after.fireResUncapped, after.fireGap, before.fireGap, "Руна пустыни (+14%)"],
+    ["Холод", before.coldResUncapped, after.coldResUncapped, after.coldGap, before.coldGap, "Ледниковая руна (+14%)"],
+    ["Молния", before.lightningResUncapped, after.lightningResUncapped, after.lightningGap, before.lightningGap, "Руна шторма (+14%)"],
+  ] as const) {
+    if (aGap > bGap + 0.05) {
+      hasCritGap = true;
+      alerts.push({
+        severity: "critical",
+        title: `Просадка сопротивления: ${label}`,
+        detail: `${Math.round(Math.min(bVal, cap))}% → ${Math.round(Math.min(aVal, cap))}% (до капа ${Math.round(cap)}% не хватает ${Math.round(aGap)}%).`,
+        hint: candidate.emptySockets > 0
+          ? `В предмете есть пустые гнёзда (${candidate.emptySockets} шт.) — можно закрыть: ${rune}.`
+          : `Можно компенсировать в другом слоте: ${rune}.`,
+      });
+    } else if (bGap > 0.05 && aGap <= 0.05) {
+      alerts.push({
+        severity: "positive",
+        title: `Закрыт кап: ${label}`,
+        detail: `${Math.round(bVal)}% → ${Math.round(aVal)}% (кап ${Math.round(cap)}% достигнут).`,
+        hint: null,
+      });
+    }
+  }
+  if (delta.life >= 30) alerts.push({ severity: "positive", title: "Прибавка к здоровью", detail: `+${Math.round(delta.life)} к максимуму здоровья с экипировки.`, hint: null });
+  if (delta.life <= -25) alerts.push({ severity: "warning", title: "Просадка по здоровью", detail: `${Math.round(delta.life)} к максимуму здоровья с экипировки.`, hint: null });
+  const score = delta.life * 1.4 + delta.energyShield * 0.8 + (delta.armour + delta.evasion) * 0.12 + delta.spirit * 1.8 + delta.movementSpeed * 2.5 + delta.chaosRes * 1.2 + (delta.fireRes + delta.coldRes + delta.lightningRes) * 0.4;
+  let verdict: GearVerdict = "sidegrade";
+  let verdictSummary = "Примерно равно текущему предмету — смотри по нужным статам.";
+  if (hasCritGap && score > 15) { verdict = "upgradeWithGaps"; verdictSummary = "По защите лучше, но проседают резисты — проверь подсказки ниже."; }
+  else if (hasCritGap) { verdict = "downgrade"; verdictSummary = "Не стоит надевать без компенсации: падают стихийные резисты."; }
+  else if (score > 20) { verdict = "upgrade"; verdictSummary = "Хорошая замена: прибавка к защите и без просадок по резистам."; }
+  else if (score < -20) { verdict = "downgrade"; verdictSummary = "Слабее текущего предмета в этом слоте."; }
+  return { slot: targetSlot, before, after, delta, alerts, verdict, verdictSummary };
+}

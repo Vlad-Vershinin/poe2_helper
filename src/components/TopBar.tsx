@@ -1,6 +1,6 @@
-import { ClipboardPaste, Pin, PinOff, Scale, Swords } from "lucide-react";
+import { ClipboardPaste, Pin, PinOff, Scale, Shield, Swords } from "lucide-react";
 
-export type AppTab = "calculator" | "compare";
+export type AppTab = "calculator" | "character" | "compare";
 
 interface TopBarProps {
   tab: AppTab;
@@ -53,6 +53,14 @@ export function TopBar({
           >
             <Swords size={13} />
             Кузница
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${tab === "character" ? "active" : ""}`}
+            onClick={() => onTabChange("character")}
+          >
+            <Shield size={13} />
+            Персонаж
           </button>
           <button
             type="button"

@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import {
+  calculateCharacterTotals,
   calculateDps,
+  defaultCharacterProfile,
   emptyWeaponStats,
   getAppSettings,
+  getCharacterProfile,
   getRuneCatalog,
   isTauriRuntime,
+  onClipboardGear,
   onClipboardNotice,
   onClipboardWeapon,
+  parseGear,
   parseWeapon,
+  readClipboardGear,
   readClipboardWeapon,
+  saveCharacterProfile,
   setAlwaysOnTop,
   setClipboardWatch,
   simulateUpgrade,
@@ -21,14 +28,47 @@ import { DpsForgePanel } from "./components/DpsForgePanel";
 import { ManualStatsEditor } from "./components/ManualStatsEditor";
 import { HistoryStrip } from "./components/HistoryStrip";
 import { CompareView } from "./components/CompareView";
+import { CharacterView, slotLabelRu } from "./components/CharacterView";
 import type {
+  CharacterConfig,
+  CharacterProfile,
+  CharacterTotals,
   DpsBreakdown,
+  GearItem,
+  GearSlot,
   SocketableSpec,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
   WeaponHistoryEntry,
   WeaponStats,
 } from "./types/poe2";
+
+const EMPTY_TOTALS: CharacterTotals = {
+  armour: 0,
+  evasion: 0,
+  energyShield: 0,
+  life: 0,
+  mana: 0,
+  spirit: 0,
+  strength: 0,
+  dexterity: 0,
+  intelligence: 0,
+  movementSpeed: 0,
+  rarityFind: 0,
+  fireResUncapped: -60,
+  coldResUncapped: -60,
+  lightningResUncapped: -60,
+  chaosResUncapped: 0,
+  fireResCapped: -60,
+  coldResCapped: -60,
+  lightningResCapped: -60,
+  chaosResCapped: 0,
+  fireGap: 135,
+  coldGap: 135,
+  lightningGap: 135,
+  chaosGap: 75,
+  equippedCount: 0,
+};
 
 const EMPTY_DPS: DpsBreakdown = {
   physDps: 0,
@@ -149,6 +189,17 @@ export function App() {
   const [candidateSlot, setCandidateSlot] = useState<WeaponStats | null>(null);
   const [history, setHistory] = useState<WeaponHistoryEntry[]>([]);
 
+  // Профиль персонажа (броня/бижутерия) и режим «Одевать по Ctrl+C»
+  const [profile, setProfile] = useState<CharacterProfile>(defaultCharacterProfile);
+  const profileRef = useRef<CharacterProfile>(profile);
+  profileRef.current = profile;
+  const [charTotals, setCharTotals] = useState<CharacterTotals>(EMPTY_TOTALS);
+  const [equipCaptureMode, setEquipCaptureMode] = useState(false);
+  const equipCaptureRef = useRef(false);
+  equipCaptureRef.current = equipCaptureMode;
+  const [gearCandidate, setGearCandidate] = useState<GearItem | null>(null);
+  const [gearCandidateSlot, setGearCandidateSlot] = useState<GearSlot | null>(null);
+
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -197,21 +248,71 @@ export function App() {
     [pushHistory]
   );
 
-  // Инициализация: только настройки и каталог рун (без фейковых примеров).
+  // Инициализация: настройки, каталог рун и сохранённый профиль персонажа.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [settings, runeList] = await Promise.all([getAppSettings(), getRuneCatalog()]);
+      const [settings, runeList, savedProfile] = await Promise.all([
+        getAppSettings(),
+        getRuneCatalog(),
+        getCharacterProfile(),
+      ]);
       if (cancelled) return;
       setWatchEnabled(settings.watchEnabled);
       setAlwaysOnTopState(settings.alwaysOnTop);
       setRunes(runeList);
       runesRef.current = runeList;
+      setProfile(savedProfile);
+      profileRef.current = savedProfile;
+      const totals = await calculateCharacterTotals(savedProfile);
+      if (!cancelled) setCharTotals(totals);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const persistProfile = useCallback(
+    async (next: CharacterProfile) => {
+      setProfile(next);
+      profileRef.current = next;
+      try {
+        const totals = await saveCharacterProfile(next);
+        setCharTotals(totals);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "error");
+      }
+    },
+    [showToast]
+  );
+
+  const pickSmartSlot = useCallback((item: GearItem, prof: CharacterProfile): GearSlot => {
+    if (item.slot === "ring1" && prof.slots.ring1 && !prof.slots.ring2) {
+      return "ring2";
+    }
+    return item.slot;
+  }, []);
+
+  const handleIncomingGear = useCallback(
+    (item: GearItem) => {
+      const prof = profileRef.current;
+      if (tabRef.current === "character" && equipCaptureRef.current) {
+        const target = pickSmartSlot(item, prof);
+        const next: CharacterProfile = {
+          ...prof,
+          slots: { ...prof.slots, [target]: { ...item, slot: target } },
+        };
+        void persistProfile(next);
+        showToast(`Надето в «${slotLabelRu(target)}»: ${item.name}`, "success");
+      } else {
+        setGearCandidate(item);
+        setGearCandidateSlot(item.slot);
+        setTab("character");
+        showToast(`Оценка экипировки: ${item.name}`, "info");
+      }
+    },
+    [persistProfile, pickSmartSlot, showToast]
+  );
 
   // Пересчёт DPS при изменении активного оружия.
   useEffect(() => {
@@ -245,9 +346,10 @@ export function App() {
     };
   }, [activeStats, simInput]);
 
-  // Подписка на авто-перехват буфера обмена из Rust.
+  // Подписка на авто-перехват буфера обмена из Rust (оружие + броня/бижутерия).
   useEffect(() => {
     let unlistenWeapon: (() => void) | undefined;
+    let unlistenGear: (() => void) | undefined;
     let unlistenNotice: (() => void) | undefined;
 
     (async () => {
@@ -261,11 +363,15 @@ export function App() {
           );
         } else {
           loadWeapon(payload.stats, payload.dps, payload.stats.rawText ?? "", false);
+          if (tabRef.current === "character") setTab("calculator");
           showToast(
             `Подхвачено: ${payload.stats.name} (${payload.dps.totalDps.toFixed(1)} DPS)`,
             "success"
           );
         }
+      });
+      unlistenGear = await onClipboardGear((item) => {
+        handleIncomingGear(item);
       });
       unlistenNotice = await onClipboardNotice((msg) => {
         showToast(msg, "info");
@@ -274,9 +380,10 @@ export function App() {
 
     return () => {
       unlistenWeapon?.();
+      unlistenGear?.();
       unlistenNotice?.();
     };
-  }, [loadWeapon, pushHistory, showToast]);
+  }, [handleIncomingGear, loadWeapon, pushHistory, showToast]);
 
   const handleParseText = useCallback(
     async (text: string) => {
@@ -293,7 +400,7 @@ export function App() {
     [loadWeapon, showToast]
   );
 
-  // Глобальный Ctrl+V вне полей ввода.
+  // Глобальный Ctrl+V вне полей ввода (автоматически различает оружие и броню).
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -309,7 +416,11 @@ export function App() {
       const text = e.clipboardData?.getData("text");
       if (text && text.includes("--------")) {
         e.preventDefault();
-        if (tabRef.current === "compare") {
+        if (tabRef.current === "character") {
+          parseGear(text)
+            .then((item) => handleIncomingGear(item))
+            .catch(() => handleParseText(text));
+        } else if (tabRef.current === "compare") {
           parseWeapon(text)
             .then((res) => {
               setCandidateSlot(res.stats);
@@ -318,16 +429,31 @@ export function App() {
             })
             .catch((err) => showToast(String(err), "error"));
         } else {
-          handleParseText(text);
+          parseWeapon(text)
+            .then((res) => {
+              loadWeapon(res.stats, res.dps, text, true);
+              setManualOpen(false);
+              showToast(`Распознано: ${res.stats.name}`, "success");
+            })
+            .catch(() => {
+              parseGear(text)
+                .then((item) => handleIncomingGear(item))
+                .catch((err) => setParseError(err instanceof Error ? err.message : String(err)));
+            });
         }
       }
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [handleParseText, pushHistory, showToast]);
+  }, [handleIncomingGear, handleParseText, loadWeapon, pushHistory, showToast]);
 
   const handleReadClipboard = async () => {
     try {
+      if (tabRef.current === "character") {
+        const gear = await readClipboardGear();
+        handleIncomingGear(gear);
+        return;
+      }
       const res = await readClipboardWeapon();
       if (tabRef.current === "compare") {
         setCandidateSlot(res.stats);
@@ -339,9 +465,16 @@ export function App() {
         showToast(`Из буфера: ${res.stats.name}`, "success");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setParseError(msg);
-      showToast(msg, "error");
+      // Если нажали «Из буфера» на Кузнице с бронёй в буфере — аккуратно переключим на «Персонаж».
+      try {
+        const gear = await readClipboardGear();
+        handleIncomingGear(gear);
+        return;
+      } catch {
+        const msg = err instanceof Error ? err.message : String(err);
+        setParseError(msg);
+        showToast(msg, "error");
+      }
     }
   };
 
@@ -532,6 +665,73 @@ export function App() {
               onStartManual={handleStartManual}
             />
           )
+        ) : tab === "character" ? (
+          <CharacterView
+            profile={profile}
+            totals={charTotals}
+            equipCaptureMode={equipCaptureMode}
+            onToggleEquipCapture={() => setEquipCaptureMode((v) => !v)}
+            candidate={gearCandidate}
+            candidateSlot={gearCandidateSlot}
+            onCandidateSlotChange={setGearCandidateSlot}
+            onConfigChange={(config: CharacterConfig) => {
+              void persistProfile({ ...profileRef.current, config });
+            }}
+            onEquipCandidate={() => {
+              if (!gearCandidate) return;
+              const target = gearCandidateSlot ?? gearCandidate.slot;
+              const next: CharacterProfile = {
+                ...profileRef.current,
+                slots: {
+                  ...profileRef.current.slots,
+                  [target]: { ...gearCandidate, slot: target },
+                },
+              };
+              void persistProfile(next);
+              showToast(`Надето в «${slotLabelRu(target)}»: ${gearCandidate.name}`, "success");
+              setGearCandidate(null);
+            }}
+            onClearCandidate={() => setGearCandidate(null)}
+            onPasteToSlot={async (slot) => {
+              try {
+                const item = await readClipboardGear();
+                const next: CharacterProfile = {
+                  ...profileRef.current,
+                  slots: { ...profileRef.current.slots, [slot]: { ...item, slot } },
+                };
+                void persistProfile(next);
+                showToast(`Надето в «${slotLabelRu(slot)}»: ${item.name}`, "success");
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : String(err), "error");
+              }
+            }}
+            onClearSlot={(slot) => {
+              const nextSlots = { ...profileRef.current.slots };
+              delete nextSlots[slot];
+              void persistProfile({ ...profileRef.current, slots: nextSlots });
+              showToast(`Снято: ${slotLabelRu(slot)}`, "info");
+            }}
+            onInspectClipboard={async () => {
+              try {
+                const item = await readClipboardGear();
+                setGearCandidate(item);
+                setGearCandidateSlot(item.slot);
+                showToast(`Оценка экипировки: ${item.name}`, "info");
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : String(err), "error");
+              }
+            }}
+            onParseCandidateText={async (text) => {
+              try {
+                const item = await parseGear(text);
+                setGearCandidate(item);
+                setGearCandidateSlot(item.slot);
+                showToast(`Оценка экипировки: ${item.name}`, "info");
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : String(err), "error");
+              }
+            }}
+          />
         ) : (
           <CompareView
             current={currentSlot}

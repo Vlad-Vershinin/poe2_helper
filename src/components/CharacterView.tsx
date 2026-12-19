@@ -1,0 +1,602 @@
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardPaste,
+  FileText,
+  Settings2,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
+import { evaluateGearSwap } from "../lib/api";
+import { rarityColor } from "../lib/format";
+import type {
+  CharacterConfig,
+  CharacterProfile,
+  CharacterTotals,
+  GearItem,
+  GearSlot,
+  GearSwapEvaluation,
+} from "../types/poe2";
+
+const SLOT_ORDER: Array<{ slot: GearSlot; label: string }> = [
+  { slot: "helmet", label: "Шлем" },
+  { slot: "bodyArmour", label: "Доспех" },
+  { slot: "gloves", label: "Перчатки" },
+  { slot: "boots", label: "Ботинки" },
+  { slot: "belt", label: "Пояс" },
+  { slot: "amulet", label: "Амулет" },
+  { slot: "ring1", label: "Кольцо 1" },
+  { slot: "ring2", label: "Кольцо 2" },
+  { slot: "offhand", label: "Щит / Фокус" },
+];
+
+export function slotLabelRu(slot: GearSlot): string {
+  return SLOT_ORDER.find((s) => s.slot === slot)?.label ?? slot;
+}
+
+interface CharacterViewProps {
+  profile: CharacterProfile;
+  totals: CharacterTotals;
+  equipCaptureMode: boolean;
+  onToggleEquipCapture: () => void;
+  candidate: GearItem | null;
+  candidateSlot: GearSlot | null;
+  onCandidateSlotChange: (slot: GearSlot) => void;
+  onConfigChange: (config: CharacterConfig) => void;
+  onEquipCandidate: () => void;
+  onClearCandidate: () => void;
+  onPasteToSlot: (slot: GearSlot) => void;
+  onClearSlot: (slot: GearSlot) => void;
+  onInspectClipboard: () => void;
+  onParseCandidateText: (text: string) => void;
+}
+
+function summarizeItem(item: GearItem): string {
+  const parts: string[] = [];
+  if (item.armour > 0) parts.push(`${Math.round(item.armour)} Бр`);
+  if (item.evasion > 0) parts.push(`${Math.round(item.evasion)} Укл`);
+  if (item.energyShield > 0) parts.push(`${Math.round(item.energyShield)} ЭЩ`);
+  if (item.life > 0) parts.push(`+${Math.round(item.life)} ХП`);
+  if (item.fireRes > 0) parts.push(`${Math.round(item.fireRes)}% Ог`);
+  if (item.coldRes > 0) parts.push(`${Math.round(item.coldRes)}% Хо`);
+  if (item.lightningRes > 0) parts.push(`${Math.round(item.lightningRes)}% Мо`);
+  if (item.chaosRes > 0) parts.push(`${Math.round(item.chaosRes)}% Ха`);
+  if (item.movementSpeed > 0) parts.push(`+${Math.round(item.movementSpeed)}% ск.`);
+  if (item.spirit > 0) parts.push(`+${Math.round(item.spirit)} дух`);
+  return parts.length > 0 ? parts.slice(0, 4).join(" · ") : item.baseType;
+}
+
+function fmtSignedInt(val: number, suffix = ""): string {
+  const rounded = Math.round(val);
+  if (rounded === 0) return `0${suffix}`;
+  return `${rounded > 0 ? "+" : ""}${rounded}${suffix}`;
+}
+
+export function CharacterView({
+  profile,
+  totals,
+  equipCaptureMode,
+  onToggleEquipCapture,
+  candidate,
+  candidateSlot,
+  onCandidateSlotChange,
+  onConfigChange,
+  onEquipCandidate,
+  onClearCandidate,
+  onPasteToSlot,
+  onClearSlot,
+  onInspectClipboard,
+  onParseCandidateText,
+}: CharacterViewProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [evaluation, setEvaluation] = useState<GearSwapEvaluation | null>(null);
+
+  const effectiveSlot = candidateSlot ?? candidate?.slot ?? "bodyArmour";
+
+  useEffect(() => {
+    if (!candidate) {
+      setEvaluation(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const res = await evaluateGearSwap(profile, effectiveSlot, candidate);
+      if (!cancelled) setEvaluation(res);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, effectiveSlot, candidate]);
+
+  const resPills = [
+    {
+      label: "Огонь",
+      color: "var(--dmg-fire)",
+      capped: totals.fireResCapped,
+      uncapped: totals.fireResUncapped,
+      gap: totals.fireGap,
+    },
+    {
+      label: "Холод",
+      color: "var(--dmg-cold)",
+      capped: totals.coldResCapped,
+      uncapped: totals.coldResUncapped,
+      gap: totals.coldGap,
+    },
+    {
+      label: "Молния",
+      color: "var(--dmg-lightning)",
+      capped: totals.lightningResCapped,
+      uncapped: totals.lightningResUncapped,
+      gap: totals.lightningGap,
+    },
+    {
+      label: "Хаос",
+      color: "var(--dmg-chaos)",
+      capped: totals.chaosResCapped,
+      uncapped: totals.chaosResUncapped,
+      gap: totals.chaosGap,
+    },
+  ];
+
+  const updateCfg = <K extends keyof CharacterConfig>(key: K, value: CharacterConfig[K]) => {
+    onConfigChange({ ...profile.config, [key]: value });
+  };
+
+  const verdictMeta = (verdict: GearSwapEvaluation["verdict"]) => {
+    switch (verdict) {
+      case "upgrade":
+        return { label: "Чистый апгрейд", cls: "up" };
+      case "upgradeWithGaps":
+        return { label: "Апгрейд с просадками", cls: "warn" };
+      case "downgrade":
+        return { label: "Хуже текущего", cls: "down" };
+      default:
+        return { label: "Примерно равно", cls: "flat" };
+    }
+  };
+
+  const diffRows = evaluation
+    ? [
+        { label: "Здоровье (с вещей)", b: evaluation.before.life, a: evaluation.after.life, d: evaluation.delta.life, suffix: "" },
+        { label: "Броня", b: evaluation.before.armour, a: evaluation.after.armour, d: evaluation.delta.armour, suffix: "" },
+        { label: "Уклонение", b: evaluation.before.evasion, a: evaluation.after.evasion, d: evaluation.delta.evasion, suffix: "" },
+        { label: "Энергощит", b: evaluation.before.energyShield, a: evaluation.after.energyShield, d: evaluation.delta.energyShield, suffix: "" },
+        { label: "Дух", b: evaluation.before.spirit, a: evaluation.after.spirit, d: evaluation.delta.spirit, suffix: "" },
+        { label: "Скорость бега", b: evaluation.before.movementSpeed, a: evaluation.after.movementSpeed, d: evaluation.delta.movementSpeed, suffix: "%" },
+        { label: "Огонь", b: evaluation.before.fireResUncapped, a: evaluation.after.fireResUncapped, d: evaluation.delta.fireRes, suffix: "%" },
+        { label: "Холод", b: evaluation.before.coldResUncapped, a: evaluation.after.coldResUncapped, d: evaluation.delta.coldRes, suffix: "%" },
+        { label: "Молния", b: evaluation.before.lightningResUncapped, a: evaluation.after.lightningResUncapped, d: evaluation.delta.lightningRes, suffix: "%" },
+        { label: "Хаос", b: evaluation.before.chaosResUncapped, a: evaluation.after.chaosResUncapped, d: evaluation.delta.chaosRes, suffix: "%" },
+        { label: "Сила", b: evaluation.before.strength, a: evaluation.after.strength, d: evaluation.delta.strength, suffix: "" },
+        { label: "Ловкость", b: evaluation.before.dexterity, a: evaluation.after.dexterity, d: evaluation.delta.dexterity, suffix: "" },
+        { label: "Интеллект", b: evaluation.before.intelligence, a: evaluation.after.intelligence, d: evaluation.delta.intelligence, suffix: "" },
+      ].filter((r) => Math.abs(r.d) > 0.05 || (r.b > 0 && ["Здоровье (с вещей)", "Огонь", "Холод", "Молния", "Хаос"].includes(r.label)))
+    : [];
+
+  return (
+    <div className="char-wrap">
+      {/* Верхняя сводка сопротивлений и защиты */}
+      <section className="char-totals-bar" aria-label="Сводка персонажа">
+        <div className="res-strip">
+          {resPills.map((r) => {
+            const isShort = r.gap > 0.05;
+            return (
+              <div key={r.label} className={`res-pill ${isShort ? "short" : "ok"}`}>
+                <span className="res-pill-label">
+                  <span className="legend-dot" style={{ backgroundColor: r.color }} />
+                  {r.label}
+                </span>
+                <span className="res-pill-val tabular">
+                  {Math.round(r.capped)}%
+                  {r.uncapped > r.capped + 0.5 && (
+                    <span className="text-muted" style={{ fontSize: 11, fontWeight: 400 }}>
+                      {" "}
+                      ({Math.round(r.uncapped)}%)
+                    </span>
+                  )}
+                </span>
+                {isShort && (
+                  <span className="res-pill-gap tabular">−{Math.round(r.gap)}%</span>
+                )}
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className={`btn btn-sm ${settingsOpen ? "btn-active" : "btn-ghost"}`}
+            style={{ marginLeft: "auto" }}
+            onClick={() => setSettingsOpen((v) => !v)}
+          >
+            <Settings2 size={13} />
+            Штраф {profile.config.resPenalty}%
+          </button>
+        </div>
+
+        <div className="char-def-line tabular">
+          <span>Броня <strong>{Math.round(totals.armour)}</strong></span>
+          <span>Уклонение <strong>{Math.round(totals.evasion)}</strong></span>
+          <span>Энергощит <strong>{Math.round(totals.energyShield)}</strong></span>
+          <span>ХП с вещей <strong>+{Math.round(totals.life)}</strong></span>
+          <span>Дух <strong>{Math.round(totals.spirit)}</strong></span>
+          <span>
+            Сил/Ловк/Инт{" "}
+            <strong>
+              {Math.round(totals.strength)} / {Math.round(totals.dexterity)} /{" "}
+              {Math.round(totals.intelligence)}
+            </strong>
+          </span>
+        </div>
+
+        {settingsOpen && (
+          <div className="drawer">
+            <div className="inline-actions" style={{ justifyContent: "space-between" }}>
+              <span className="sim-label">Штраф сопротивлений (акты / эндгейм)</span>
+              <div className="inline-actions">
+                {[0, -20, -40, -60].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={`btn btn-sm ${profile.config.resPenalty === p ? "btn-active" : ""}`}
+                    onClick={() => updateCfg("resPenalty", p)}
+                  >
+                    {p}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-grid-4">
+              <label className="field-label">
+                Кап стихий %
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.resCap}
+                  onChange={(e) => updateCfg("resCap", Number(e.target.value) || 75)}
+                />
+              </label>
+              <label className="field-label">
+                База Огонь %
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.baseFireRes}
+                  onChange={(e) => updateCfg("baseFireRes", Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="field-label">
+                База Холод %
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.baseColdRes}
+                  onChange={(e) => updateCfg("baseColdRes", Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="field-label">
+                База Молния %
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.baseLightningRes}
+                  onChange={(e) => updateCfg("baseLightningRes", Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="field-label">
+                База Хаос %
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.baseChaosRes}
+                  onChange={(e) => updateCfg("baseChaosRes", Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="field-label">
+                База Сила
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.baseStr}
+                  onChange={(e) => updateCfg("baseStr", Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="field-label">
+                База Ловкость
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.baseDex}
+                  onChange={(e) => updateCfg("baseDex", Number(e.target.value) || 0)}
+                />
+              </label>
+              <label className="field-label">
+                База Интеллект
+                <input
+                  type="number"
+                  className="num-input"
+                  value={profile.config.baseInt}
+                  onChange={(e) => updateCfg("baseInt", Number(e.target.value) || 0)}
+                />
+              </label>
+            </div>
+            <div className="text-muted" style={{ fontSize: 11.5 }}>
+              Базовые значения нужны, только если хочешь учесть сопротивления и атрибуты с дерева
+              умений или амулета/камней. Профиль сохраняется автоматически.
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Диптих: слева 9 слотов, справа оценка кандидата */}
+      <div className="char-diptych">
+        {/* Левая колонка: Экипировка */}
+        <section className="char-slots-col" aria-label="Экипировка персонажа">
+          <div className="section-heading-row">
+            <h2 className="section-heading">Экипировка ({totals.equippedCount}/9)</h2>
+            <button
+              type="button"
+              className={`btn btn-sm ${equipCaptureMode ? "btn-primary" : ""}`}
+              onClick={onToggleEquipCapture}
+              title="Когда включено, каждый Ctrl+C по броне или бижутерии сразу надевается в нужный слот"
+            >
+              {equipCaptureMode ? "Одевать по Ctrl+C: ВКЛ" : "Одевать по Ctrl+C"}
+            </button>
+          </div>
+
+          {equipCaptureMode && (
+            <div className="capture-hint">
+              Открой инвентарь в PoE2 и жми <strong>Ctrl+C</strong> по своим вещам — слоты
+              заполнятся и сохранятся сами.
+            </div>
+          )}
+
+          <div className="slot-list">
+            {SLOT_ORDER.map(({ slot, label }) => {
+              const item = profile.slots[slot];
+              const isTargeted = candidate !== null && effectiveSlot === slot;
+              return (
+                <div
+                  key={slot}
+                  className={`gear-slot-row ${isTargeted ? "targeted" : ""}`}
+                >
+                  <div className="gear-slot-main">
+                    <span className="gear-slot-label">{label}</span>
+                    {item ? (
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          className="gear-slot-name"
+                          style={{ color: rarityColor(item.rarity) }}
+                          title={`${item.name} — ${item.baseType}`}
+                        >
+                          {item.name || item.baseType}
+                        </div>
+                        <div className="gear-slot-summary tabular">{summarizeItem(item)}</div>
+                      </div>
+                    ) : (
+                      <span className="text-muted" style={{ fontSize: 12 }}>
+                        Пусто
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="gear-slot-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onPasteToSlot(slot)}
+                      title={`Вставить из буфера в «${label}»`}
+                      aria-label={`Вставить из буфера в ${label}`}
+                    >
+                      <ClipboardPaste size={12} />
+                    </button>
+                    {item && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onClearSlot(slot)}
+                        title={`Снять «${label}»`}
+                        aria-label={`Снять ${label}`}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Правая колонка: Анализ кандидата */}
+        <section className="char-eval-col" aria-label="Оценка кандидата">
+          <div className="section-heading-row">
+            <h2 className="section-heading">Проверка брони и просадок</h2>
+            <div className="inline-actions">
+              <button type="button" className="btn btn-sm" onClick={onInspectClipboard}>
+                <ClipboardPaste size={12} />
+                Проверить из буфера
+              </button>
+              <button
+                type="button"
+                className={`btn btn-ghost btn-sm ${pasteOpen ? "btn-active" : ""}`}
+                onClick={() => setPasteOpen((v) => !v)}
+              >
+                <FileText size={12} />
+                Текст
+              </button>
+            </div>
+          </div>
+
+          {pasteOpen && (
+            <div className="drawer">
+              <textarea
+                className="raw-textarea"
+                style={{ minHeight: 96 }}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData("text");
+                  if (pasted && pasted.includes("--------")) {
+                    setTimeout(() => {
+                      onParseCandidateText(pasted);
+                      setDraft("");
+                      setPasteOpen(false);
+                    }, 0);
+                  }
+                }}
+                placeholder="Вставь скопированную броню, шлем, ботинки, кольцо или щит из PoE2…"
+                autoFocus
+              />
+              <div className="inline-actions" style={{ justifyContent: "space-between" }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={!draft.trim()}
+                  onClick={() => {
+                    onParseCandidateText(draft);
+                    setDraft("");
+                    setPasteOpen(false);
+                  }}
+                >
+                  Оценить
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setPasteOpen(false)}
+                >
+                  Закрыть
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!candidate ? (
+            <div className="empty-eval-box">
+              <p className="empty-desc" style={{ maxWidth: "38ch" }}>
+                Выключи «Одевать по Ctrl+C» и скопируй любую вещь в игре — программа сравнит её с
+                текущим слотом и покажет, вырастет ли защита и где просядут резисты.
+              </p>
+            </div>
+          ) : (
+            evaluation && (
+              <div className="eval-body">
+                <div className="eval-item-head">
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      className="compare-item-name"
+                      style={{ color: rarityColor(candidate.rarity) }}
+                    >
+                      {candidate.name || candidate.baseType}
+                    </div>
+                    <div className="text-muted" style={{ fontSize: 12 }}>
+                      {candidate.baseType} · {slotLabelRu(effectiveSlot)}
+                      {candidate.emptySockets > 0
+                        ? ` · Пустых гнёзд: ${candidate.emptySockets}`
+                        : ""}
+                    </div>
+                  </div>
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={onEquipCandidate}
+                    >
+                      Надеть в слот
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={onClearCandidate}
+                    >
+                      Скрыть
+                    </button>
+                  </div>
+                </div>
+
+                {(candidate.slot === "ring1" || candidate.slot === "ring2") && (
+                  <div className="inline-actions">
+                    <span className="text-muted" style={{ fontSize: 12 }}>
+                      Сравнить со слотом:
+                    </span>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${effectiveSlot === "ring1" ? "btn-active" : ""}`}
+                      onClick={() => onCandidateSlotChange("ring1")}
+                    >
+                      Кольцо 1
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${effectiveSlot === "ring2" ? "btn-active" : ""}`}
+                      onClick={() => onCandidateSlotChange("ring2")}
+                    >
+                      Кольцо 2
+                    </button>
+                  </div>
+                )}
+
+                <div className={`eval-verdict ${verdictMeta(evaluation.verdict).cls}`}>
+                  <div className="eval-verdict-title">
+                    {verdictMeta(evaluation.verdict).label}
+                  </div>
+                  <div className="text-secondary" style={{ fontSize: 12.5 }}>
+                    {evaluation.verdictSummary}
+                  </div>
+                </div>
+
+                {evaluation.alerts.length > 0 && (
+                  <div className="alerts-list">
+                    {evaluation.alerts.map((alert, idx) => (
+                      <div key={idx} className={`alert-row ${alert.severity}`}>
+                        {alert.severity === "critical" ? (
+                          <ShieldAlert size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                        ) : alert.severity === "warning" ? (
+                          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                        ) : (
+                          <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div className="alert-title">{alert.title}</div>
+                          <div className="alert-detail tabular">{alert.detail}</div>
+                          {alert.hint && <div className="alert-hint">{alert.hint}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="diff-table">
+                  {diffRows.map((row) => (
+                    <div key={row.label} className="diff-row tabular">
+                      <span className="diff-label">{row.label}</span>
+                      <span className="text-muted">
+                        {Math.round(row.b)}
+                        {row.suffix} →{" "}
+                        <strong style={{ color: "var(--text-primary)" }}>
+                          {Math.round(row.a)}
+                          {row.suffix}
+                        </strong>
+                      </span>
+                      <span
+                        className={`diff-delta ${
+                          row.d > 0.05 ? "text-up" : row.d < -0.05 ? "text-down" : "text-muted"
+                        }`}
+                      >
+                        {fmtSignedInt(row.d, row.suffix)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
