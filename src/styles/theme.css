@@ -1,0 +1,61 @@
+/* Wraeclast Artificer's Workbench — design tokens */
+:root {
+  color-scheme: dark;
+
+  /* Obsidian surfaces */
+  --bg-canvas: #0c0b0a;
+  --bg-surface: #141210;
+  --bg-elevated: #1b1815;
+  --bg-input: #100e0c;
+  --bg-hover: #24201c;
+
+  /* Borders & tarnished gold accents */
+  --border-subtle: rgba(200, 164, 93, 0.16);
+  --border-default: rgba(200, 164, 93, 0.24);
+  --border-strong: rgba(212, 171, 92, 0.5);
+  --gold: #d4ab5c;
+  --gold-bright: #e8c982;
+  --gold-dim: #9c7d41;
+  --gold-glow: rgba(212, 171, 92, 0.14);
+
+  /* Text hierarchy */
+  --text-primary: #ece6da;
+  --text-secondary: #b6ab9a;
+  --text-muted: #8b8173;
+
+  /* Damage type tokens */
+  --dmg-phys: #d6d3cd;
+  --dmg-fire: #e86a33;
+  --dmg-cold: #5db7de;
+  --dmg-lightning: #f2cf57;
+  --dmg-ele-untyped: #8ec5a8;
+  --dmg-chaos: #c25ee0;
+
+  /* Rarity accents */
+  --rarity-normal: #c8c8c8;
+  --rarity-magic: #8b9cff;
+  --rarity-rare: #e8d46b;
+  --rarity-unique: #d47a3a;
+  --rarity-unknown: #a8a29e;
+
+  /* Semantic delta colors */
+  --upgrade: #4ade80;
+  --upgrade-bg: rgba(74, 222, 128, 0.12);
+  --downgrade: #f87171;
+  --downgrade-bg: rgba(248, 113, 113, 0.12);
+  --sidegrade: #c8beae;
+  --sidegrade-bg: rgba(200, 190, 174, 0.1);
+  --corrupted: #e05252;
+  --warning: #eab308;
+  --warning-bg: rgba(234, 179, 8, 0.1);
+
+  /* Typography */
+  --font-sans: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+
+  /* Radii & Spacing */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-card: 0 1px 0 rgba(255, 240, 200, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+}
