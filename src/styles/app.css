@@ -1170,6 +1170,10 @@ textarea:focus-visible {
   border-color: rgba(74, 222, 128, 0.25);
 }
 
+.res-pill.neutral {
+  border-color: var(--line-default);
+}
+
 .res-pill-label {
   display: inline-flex;
   align-items: center;

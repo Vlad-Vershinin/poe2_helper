@@ -583,9 +583,15 @@ const PREVIEW_RUNES: SocketableSpec[] = [
 
 const PREVIEW_ARMOR_RUNES: ArmorRuneSpec[] = [
   { id: "empty", label: "Пустое гнездо", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
-  { id: "desert_armor", label: "Руна пустыни (+14% огня)", fireRes: 14, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
-  { id: "glacial_armor", label: "Ледниковая руна (+14% холода)", fireRes: 0, coldRes: 14, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
-  { id: "storm_armor", label: "Руна шторма (+14% молнии)", fireRes: 0, coldRes: 0, lightningRes: 14, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "lesser_desert_armor", label: "Малая руна пустыни (+10% огня)", fireRes: 10, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "desert_armor", label: "Руна пустыни (+12% огня)", fireRes: 12, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_desert_armor", label: "Большая руна пустыни (+14% огня)", fireRes: 14, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "lesser_glacial_armor", label: "Малая ледниковая руна (+10% холода)", fireRes: 0, coldRes: 10, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "glacial_armor", label: "Ледниковая руна (+12% холода)", fireRes: 0, coldRes: 12, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_glacial_armor", label: "Большая ледниковая руна (+14% холода)", fireRes: 0, coldRes: 14, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "lesser_storm_armor", label: "Малая руна шторма (+10% молнии)", fireRes: 0, coldRes: 0, lightningRes: 10, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "storm_armor", label: "Руна шторма (+12% молнии)", fireRes: 0, coldRes: 0, lightningRes: 12, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_storm_armor", label: "Большая руна шторма (+14% молнии)", fireRes: 0, coldRes: 0, lightningRes: 14, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
   { id: "iron_armor", label: "Железная руна (+20% защиты)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 20, flatLife: 0, flatMana: 0 },
   { id: "body_armor", label: "Руна тела (+25 ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 25, flatMana: 0 },
   { id: "mind_armor", label: "Руна разума (+25 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 25 },
@@ -699,6 +705,10 @@ function previewParseGear(raw: string): GearItem {
   const sockMatch = raw.match(/(?:Sockets|Гн[ёе]зда):\s*([^\r\n]+)/i);
   const sockets = sockMatch ? sockMatch[1].trim().split(/\s+/).filter((t) => t === "S").length : 0;
 
+  const propArmour = numOf(/(?:Armour|Броня):\s*(\d+)/i);
+  const propEvasion = numOf(/(?:Evasion Rating|Уклонение|Показатель уклонения):\s*(\d+)/i);
+  const propEs = numOf(/(?:Energy Shield|Энергетический щит|Энергощит):\s*(\d+)/i);
+  let flatArmour = 0, flatEvasion = 0, flatEs = 0;
   let life = 0, mana = 0, spirit = 0, fireRes = 0, coldRes = 0, lightningRes = 0, chaosRes = 0;
   let movementSpeed = 0, strength = 0, dexterity = 0, intelligence = 0, rarityFind = 0;
   let addedPhys = { ...Z }, addedFire = { ...Z }, addedCold = { ...Z }, addedLightning = { ...Z }, addedChaos = { ...Z };
@@ -722,7 +732,10 @@ function previewParseGear(raw: string): GearItem {
     const m = clean.match(/([+-]?\d+(?:[.,]\d+)?)/);
     if (!m) continue;
     const val = Number(m[1].replace(",", "."));
-    if ((lower.includes("to maximum life") || lower.includes("к максимуму здоровья")) && !lower.includes("%")) life += val;
+    if (propArmour === 0 && !lower.includes("%") && (lower.includes("to armour") || lower.includes("к броне"))) flatArmour += val;
+    else if (propEvasion === 0 && !lower.includes("%") && (lower.includes("to evasion") || lower.includes("к уклонению"))) flatEvasion += val;
+    else if (propEs === 0 && !lower.includes("%") && (lower.includes("to maximum energy shield") || lower.includes("к максимуму энергетического щита") || lower.includes("к энергощиту"))) flatEs += val;
+    else if ((lower.includes("to maximum life") || lower.includes("к максимуму здоровья")) && !lower.includes("%")) life += val;
     else if ((lower.includes("to maximum mana") || lower.includes("к максимуму маны")) && !lower.includes("%")) mana += val;
     else if ((lower.includes("to spirit") || lower.includes("к духу")) && !lower.includes("%")) spirit += val;
     else if (lower.includes("increased movement speed") || lower.includes("скорости передвижения")) movementSpeed += val;
@@ -772,9 +785,9 @@ function previewParseGear(raw: string): GearItem {
     emptySockets: Math.max(0, sockets - runeLines),
     corrupted: /^(Corrupted|Осквернено)$/m.test(raw),
     requirements: { level: 0, strength: 0, dexterity: 0, intelligence: 0 },
-    armour: numOf(/(?:Armour|Броня):\s*(\d+)/i),
-    evasion: numOf(/(?:Evasion Rating|Уклонение|Показатель уклонения):\s*(\d+)/i),
-    energyShield: numOf(/(?:Energy Shield|Энергетический щит|Энергощит):\s*(\d+)/i),
+    armour: propArmour > 0 ? propArmour : flatArmour,
+    evasion: propEvasion > 0 ? propEvasion : flatEvasion,
+    energyShield: propEs > 0 ? propEs : flatEs,
     blockChance: numOf(/(?:Block chance|Chance to Block|Шанс блока):\s*(\d+)/i),
     life, mana, spirit: spirit + numOf(/(?:Spirit|Дух):\s*(\d+)/i),
     fireRes, coldRes, lightningRes, chaosRes,

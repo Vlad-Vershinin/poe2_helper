@@ -73,6 +73,16 @@ function summarizeItem(item: GearItem): string {
   if (item.chaosRes > 0) parts.push(`${Math.round(item.chaosRes)}% Ха`);
   if (item.movementSpeed > 0) parts.push(`+${Math.round(item.movementSpeed)}% ск.`);
   if (item.spirit > 0) parts.push(`+${Math.round(item.spirit)} дух`);
+  if (item.mana > 0) parts.push(`+${Math.round(item.mana)} мана`);
+  if (item.strength > 0 && item.dexterity === 0 && item.intelligence === 0) {
+    parts.push(`+${Math.round(item.strength)} сил`);
+  }
+  if (item.dexterity > 0 && item.strength === 0 && item.intelligence === 0) {
+    parts.push(`+${Math.round(item.dexterity)} ловк`);
+  }
+  if (item.intelligence > 0 && item.strength === 0 && item.dexterity === 0) {
+    parts.push(`+${Math.round(item.intelligence)} инт`);
+  }
   return parts.length > 0 ? parts.slice(0, 4).join(" · ") : item.baseType;
 }
 
@@ -139,6 +149,9 @@ export function CharacterView({
     };
   }, [profile, effectiveSlot, candidate, simRunes, activeWeapon, onEvaluationChange]);
 
+  const gearSum = (key: "fireRes" | "coldRes" | "lightningRes" | "chaosRes") =>
+    Object.values(profile.slots).reduce((acc, it) => acc + (it ? it[key] : 0), 0);
+
   const resPills = [
     {
       label: "Огонь",
@@ -146,6 +159,11 @@ export function CharacterView({
       capped: totals.fireResCapped,
       uncapped: totals.fireResUncapped,
       gap: totals.fireGap,
+      cap: profile.config.resCap,
+      isChaos: false,
+      gear: gearSum("fireRes"),
+      base: profile.config.baseFireRes,
+      penalty: profile.config.resPenalty,
     },
     {
       label: "Холод",
@@ -153,6 +171,11 @@ export function CharacterView({
       capped: totals.coldResCapped,
       uncapped: totals.coldResUncapped,
       gap: totals.coldGap,
+      cap: profile.config.resCap,
+      isChaos: false,
+      gear: gearSum("coldRes"),
+      base: profile.config.baseColdRes,
+      penalty: profile.config.resPenalty,
     },
     {
       label: "Молния",
@@ -160,6 +183,11 @@ export function CharacterView({
       capped: totals.lightningResCapped,
       uncapped: totals.lightningResUncapped,
       gap: totals.lightningGap,
+      cap: profile.config.resCap,
+      isChaos: false,
+      gear: gearSum("lightningRes"),
+      base: profile.config.baseLightningRes,
+      penalty: profile.config.resPenalty,
     },
     {
       label: "Хаос",
@@ -167,6 +195,11 @@ export function CharacterView({
       capped: totals.chaosResCapped,
       uncapped: totals.chaosResUncapped,
       gap: totals.chaosGap,
+      cap: profile.config.chaosCap,
+      isChaos: true,
+      gear: gearSum("chaosRes"),
+      base: profile.config.baseChaosRes,
+      penalty: 0,
     },
   ];
 
@@ -211,9 +244,14 @@ export function CharacterView({
       <section className="char-totals-bar" aria-label="Сводка персонажа">
         <div className="res-strip">
           {resPills.map((r) => {
-            const isShort = r.gap > 0.05;
+            const isShort = !r.isChaos && r.gap > 0.05;
+            const isChaosNeg = r.isChaos && r.uncapped < -0.05;
+            const pillClass = isShort || isChaosNeg ? "short" : r.isChaos ? "neutral" : "ok";
+            const tooltip = r.isChaos
+              ? `Вещи: +${Math.round(r.gear)}% · База: +${Math.round(r.base)}% = ${Math.round(r.uncapped)}% (кап ${Math.round(r.cap)}%, штраф актов на хаос не действует)`
+              : `Вещи: +${Math.round(r.gear)}% · База: +${Math.round(r.base)}% · Штраф: ${Math.round(r.penalty)}% = ${Math.round(r.uncapped)}%${r.gap > 0.05 ? ` (до капа ${Math.round(r.cap)}% не хватает ${Math.round(r.gap)}%)` : ""}`;
             return (
-              <div key={r.label} className={`res-pill ${isShort ? "short" : "ok"}`}>
+              <div key={r.label} className={`res-pill ${pillClass}`} title={tooltip}>
                 <span className="res-pill-label">
                   <span className="legend-dot" style={{ backgroundColor: r.color }} />
                   {r.label}
@@ -228,7 +266,9 @@ export function CharacterView({
                   )}
                 </span>
                 {isShort && (
-                  <span className="res-pill-gap tabular">−{Math.round(r.gap)}%</span>
+                  <span className="res-pill-gap tabular">
+                    до {Math.round(r.cap)}%: −{Math.round(r.gap)}%
+                  </span>
                 )}
               </div>
             );
@@ -262,9 +302,9 @@ export function CharacterView({
         {settingsOpen && (
           <div className="drawer">
             <div className="inline-actions" style={{ justifyContent: "space-between" }}>
-              <span className="sim-label">Штраф сопротивлений (акты / эндгейм)</span>
+              <span className="sim-label">Штраф сопротивлений (по актам PoE2)</span>
               <div className="inline-actions">
-                {[0, -20, -40, -60].map((p) => (
+                {[0, -10, -20, -30, -40, -50, -60].map((p) => (
                   <button
                     key={p}
                     type="button"
@@ -275,6 +315,10 @@ export function CharacterView({
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="text-muted" style={{ fontSize: 11.5 }}>
+              Если в PoE2 есть постоянные бонусы резистов за сюжетных боссов (+10%), укажи их в
+              полях «База Огонь / Холод / Молния» — с самих вещей они не видны.
             </div>
 
             <div className="field-grid-4">
