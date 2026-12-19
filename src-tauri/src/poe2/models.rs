@@ -86,6 +86,56 @@ pub struct AffixCounts {
     pub detected: bool,
 }
 
+/// Тип оружия: боевое (для атаки), жезл, скипетр или посох заклинателя.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WeaponKind {
+    #[default]
+    Martial,
+    Wand,
+    Sceptre,
+    Staff,
+}
+
+/// Статы жезла / скипетра / посоха заклинателя (дух, чары, приспешники, ауры присутствия).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CasterWeaponStats {
+    pub spirit: f64,
+    pub granted_skills: Vec<String>,
+    pub grants_skeletal_warrior: bool,
+    // Статы чар персонажа
+    pub inc_spell_damage_pct: f64,
+    pub inc_ele_damage_pct: f64,
+    pub inc_fire_damage_pct: f64,
+    pub inc_cold_damage_pct: f64,
+    pub inc_lightning_damage_pct: f64,
+    pub inc_chaos_damage_pct: f64,
+    pub inc_cast_speed_pct: f64,
+    pub inc_spell_crit_chance_pct: f64,
+    pub spell_skill_levels: u32,
+    pub extra_damage_pct: f64,
+    pub flat_mana: f64,
+    // Статы приспешников и союзников в присутствии
+    pub minion_skill_levels: u32,
+    pub minion_inc_damage_pct: f64,
+    pub minion_inc_life_pct: f64,
+    pub ally_inc_damage_pct: f64,
+    pub ally_inc_attack_speed_pct: f64,
+    pub ally_inc_cast_speed_pct: f64,
+    pub ally_inc_crit_chance_pct: f64,
+    pub ally_crit_damage_bonus_pct: f64,
+    pub ally_added_phys: DamageRange,
+    pub ally_added_fire: DamageRange,
+    pub ally_added_cold: DamageRange,
+    pub ally_added_lightning: DamageRange,
+    pub ally_added_chaos: DamageRange,
+    pub ally_extra_fire_pct: f64,
+    pub ally_extra_cold_pct: f64,
+    pub ally_extra_lightning_pct: f64,
+    pub ally_extra_chaos_pct: f64,
+}
+
 /// Структурированные характеристики оружия, готовые для расчёта и редактирования.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +143,10 @@ pub struct WeaponStats {
     pub name: String,
     pub base_type: String,
     pub item_class: String,
+    #[serde(default)]
+    pub kind: WeaponKind,
+    #[serde(default)]
+    pub caster: CasterWeaponStats,
     pub rarity: Rarity,
     pub item_level: Option<u32>,
     pub quality: u32,

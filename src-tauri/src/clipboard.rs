@@ -30,6 +30,7 @@ pub struct AppState {
     pub watch_enabled: Arc<AtomicBool>,
     pub always_on_top: Arc<AtomicBool>,
     pub compact_mode: Arc<AtomicBool>,
+    pub overlay_mode: Arc<AtomicBool>,
     pub saved_always_on_top: Arc<AtomicBool>,
 }
 
@@ -39,6 +40,7 @@ impl Default for AppState {
             watch_enabled: Arc::new(AtomicBool::new(true)),
             always_on_top: Arc::new(AtomicBool::new(false)),
             compact_mode: Arc::new(AtomicBool::new(false)),
+            overlay_mode: Arc::new(AtomicBool::new(false)),
             saved_always_on_top: Arc::new(AtomicBool::new(false)),
         }
     }

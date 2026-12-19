@@ -1,4 +1,25 @@
-use super::models::{AffixCounts, DamageRange, DetectedRune, ParseError, Rarity, WeaponStats};
+use super::models::{
+    AffixCounts, CasterWeaponStats, DamageRange, DetectedRune, ParseError, Rarity, WeaponKind,
+    WeaponStats,
+};
+
+/// Определяет вид оружия по `Item Class:` / `Класс предмета:` (EN и RU).
+pub fn detect_weapon_kind(item_class: &str) -> WeaponKind {
+    let lower = item_class.trim().to_lowercase();
+    if lower.contains("wand") || lower.contains("жезл") {
+        WeaponKind::Wand
+    } else if lower.contains("sceptre") || lower.contains("скипетр") {
+        WeaponKind::Sceptre
+    } else if (lower.contains("staff") || lower.contains("staves") || lower.contains("посох"))
+        && !lower.contains("quarterst")
+        && !lower.contains("боевой посох")
+        && !lower.contains("боевые посох")
+    {
+        WeaponKind::Staff
+    } else {
+        WeaponKind::Martial
+    }
+}
 
 const SECTION_DIVIDER: &str = "--------";
 
@@ -52,7 +73,9 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
 
     // 1. Заголовок (первая секция): Item Class, Rarity, Name / Base Type.
     parse_header(sections[0].as_slice(), &mut stats);
+    stats.kind = detect_weapon_kind(&stats.item_class);
     set_max_affixes(stats.rarity, &mut stats.affixes);
+    let is_caster = stats.kind != WeaponKind::Martial;
 
     // 2. Остальные секции: свойства, требования, сокеты, флаги, моды.
     let mut has_typed_elemental = false;
@@ -194,11 +217,29 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
                 continue;
             }
 
-            // Пропускаем прочие известные строки свойств оружия вроде дальности/уровня заряда
+            if let Some(val) = strip_any_prefix(line, &["Spirit:", "Дух:"]) {
+                if let Some(sp) = extract_first_f64(val) {
+                    stats.caster.spirit += sp;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Grants Skill:", "Дарует умение:"]) {
+                let skill = val.trim();
+                if !skill.is_empty() {
+                    let sl = skill.to_lowercase();
+                    if sl.contains("skeletal warrior") || sl.contains("скелет-воин") {
+                        stats.caster.grants_skeletal_warrior = true;
+                    }
+                    stats.caster.granted_skills.push(skill.to_string());
+                }
+                continue;
+            }
+
+            // Пропускаем прочие известные строки свойств оружия вроде дальности/перезарядки
             if line.starts_with("Weapon Range:")
                 || line.starts_with("Дальность оружия:")
-                || line.starts_with("Spirit:")
-                || line.starts_with("Дух:")
                 || line.starts_with("Reload Time:")
                 || line.starts_with("Время перезарядки:")
                 || line.starts_with("Unidentified")
@@ -240,6 +281,11 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
                 if let Some(pct) = parse_local_inc_aps_pct(&clean_mod) {
                     stats.local_inc_aps_pct += pct;
                 }
+
+                // Моды жезлов, скипетров и посохов заклинателя (чары, приспешники, ауры присутствия)
+                if is_caster {
+                    apply_caster_or_minion_mod(&clean_mod, &mut stats.caster);
+                }
             }
         }
 
@@ -255,7 +301,8 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
         stats.elemental_untyped = combined;
     }
 
-    // Валидация: оружие обязано иметь APS > 0 и хотя бы один ненулевой диапазон урона.
+    // Валидация: боевое оружие обязано иметь APS > 0 и хотя бы один ненулевой диапазон урона.
+    // Жезлы, скипетры и посохи заклинателя принимаются без APS (по классу предмета).
     let has_any_damage = !stats.physical.is_zero()
         || !stats.fire.is_zero()
         || !stats.cold.is_zero()
@@ -263,7 +310,7 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
         || !stats.elemental_untyped.is_zero()
         || !stats.chaos.is_zero();
 
-    if stats.attacks_per_second <= 0.0 || !has_any_damage {
+    if !is_caster && (stats.attacks_per_second <= 0.0 || !has_any_damage) {
         return Err(ParseError::NotAWeapon);
     }
 
@@ -654,6 +701,210 @@ pub(crate) fn parse_flat_damage_mod(text: &str) -> Option<DamageRange> {
     }
 }
 
+/// Разбирает модификаторы жезлов, скипетров и посохов заклинателя (EN и RU).
+fn apply_caster_or_minion_mod(clean: &str, caster: &mut CasterWeaponStats) {
+    let lower = clean.to_lowercase();
+    let Some(val) = extract_first_f64(clean) else {
+        return;
+    };
+
+    // --- 1. Уровни умений приспешников и чар ---
+    if lower.contains("level of all minion skills")
+        || lower.contains("к уровню всех умений приспешников")
+        || lower.contains("к уровню всех камней умений приспешников")
+    {
+        caster.minion_skill_levels = caster.minion_skill_levels.saturating_add(val.round() as u32);
+        return;
+    }
+
+    if lower.contains("level of all")
+        && (lower.contains("spell skills") || lower.contains("умений чар"))
+        || lower.contains("к уровню всех умений чар")
+        || lower.contains("к уровню всех умений огня")
+        || lower.contains("к уровню всех умений холода")
+        || lower.contains("к уровню всех умений молнии")
+        || lower.contains("к уровню всех умений хаоса")
+        || lower.contains("к уровню всех умений физики")
+    {
+        caster.spell_skill_levels = caster.spell_skill_levels.saturating_add(val.round() as u32);
+        return;
+    }
+
+    // --- 2. Союзники в присутствии и приспешники ---
+    let is_presence_ally = lower.contains("allies in your presence")
+        || lower.contains("союзники в вашем присутствии");
+    let is_minion = lower.contains("minion") || lower.contains("приспешник");
+
+    if is_presence_ally {
+        // Плоский добавочный урон союзникам
+        if let Some(range) = parse_flat_damage_mod(clean) {
+            if (lower.contains("additional") || lower.contains("дополнительн"))
+                && !lower.contains('%')
+            {
+                if lower.contains("physical") || lower.contains("физическ") {
+                    caster.ally_added_phys = caster.ally_added_phys.add(&range);
+                    return;
+                }
+                if lower.contains("fire") || lower.contains("огн") {
+                    caster.ally_added_fire = caster.ally_added_fire.add(&range);
+                    return;
+                }
+                if lower.contains("cold") || lower.contains("холод") {
+                    caster.ally_added_cold = caster.ally_added_cold.add(&range);
+                    return;
+                }
+                if lower.contains("lightning") || lower.contains("молни") {
+                    caster.ally_added_lightning = caster.ally_added_lightning.add(&range);
+                    return;
+                }
+                if lower.contains("chaos") || lower.contains("хаос") {
+                    caster.ally_added_chaos = caster.ally_added_chaos.add(&range);
+                    return;
+                }
+            }
+        }
+
+        // % от урона в виде дополнительного стихийного / хаос урона
+        if (lower.contains("as extra") || lower.contains("в виде дополнительного урона"))
+            && lower.contains('%')
+        {
+            if lower.contains("fire") || lower.contains("огн") {
+                caster.ally_extra_fire_pct += val;
+                return;
+            }
+            if lower.contains("cold") || lower.contains("холод") {
+                caster.ally_extra_cold_pct += val;
+                return;
+            }
+            if lower.contains("lightning") || lower.contains("молни") {
+                caster.ally_extra_lightning_pct += val;
+                return;
+            }
+            if lower.contains("chaos") || lower.contains("хаос") {
+                caster.ally_extra_chaos_pct += val;
+                return;
+            }
+        }
+
+        if lower.contains("attack and cast speed") || lower.contains("атаки и сотворения чар") {
+            caster.ally_inc_attack_speed_pct += val;
+            caster.ally_inc_cast_speed_pct += val;
+            return;
+        }
+        if lower.contains("attack speed") || lower.contains("скорость атаки") || lower.contains("скорости атаки") {
+            caster.ally_inc_attack_speed_pct += val;
+            return;
+        }
+        if lower.contains("cast speed") || lower.contains("скорость сотворения чар") || lower.contains("скорости сотворения чар") {
+            caster.ally_inc_cast_speed_pct += val;
+            return;
+        }
+        if lower.contains("critical damage bonus") || lower.contains("бонус критического урона") || lower.contains("бонусу крит") {
+            caster.ally_crit_damage_bonus_pct += val;
+            return;
+        }
+        if lower.contains("critical hit chance") || lower.contains("critical strike chance") || lower.contains("шанс крит") || lower.contains("шансу крит") {
+            caster.ally_inc_crit_chance_pct += val;
+            return;
+        }
+        if lower.contains("damage") || lower.contains("урон") {
+            caster.ally_inc_damage_pct += val;
+            return;
+        }
+    }
+
+    if is_minion {
+        if lower.contains("maximum life") || lower.contains("максимум здоровья") || lower.contains("максимуму здоровья") {
+            caster.minion_inc_life_pct += val;
+            return;
+        }
+        if lower.contains("attack and cast speed") || lower.contains("атаки и сотворения чар") {
+            caster.ally_inc_attack_speed_pct += val;
+            caster.ally_inc_cast_speed_pct += val;
+            return;
+        }
+        if lower.contains("attack speed") || lower.contains("скорости атаки") {
+            caster.ally_inc_attack_speed_pct += val;
+            return;
+        }
+        if lower.contains("cast speed") || lower.contains("скорости сотворения чар") {
+            caster.ally_inc_cast_speed_pct += val;
+            return;
+        }
+        if lower.contains("critical damage bonus") || lower.contains("бонусу крит") {
+            caster.ally_crit_damage_bonus_pct += val;
+            return;
+        }
+        if lower.contains("critical hit chance") || lower.contains("critical strike chance") || lower.contains("шансу крит") {
+            caster.ally_inc_crit_chance_pct += val;
+            return;
+        }
+        if lower.contains("damage") || lower.contains("урон") {
+            caster.minion_inc_damage_pct += val;
+            return;
+        }
+    }
+
+    // --- 3. Личные статы заклинателя (жезлы / посохи) ---
+    if lower.contains("to maximum mana") || lower.contains("к максимуму маны") {
+        if !lower.contains('%') {
+            caster.flat_mana += val;
+            return;
+        }
+    }
+    if lower.contains("increased cast speed")
+        || lower.contains("повышение скорости сотворения чар")
+        || lower.contains("увеличение скорости сотворения чар")
+    {
+        caster.inc_cast_speed_pct += val;
+        return;
+    }
+    if (lower.contains("critical hit chance for spells")
+        || lower.contains("critical strike chance for spells")
+        || lower.contains("шанса критического удара чарами")
+        || lower.contains("шанса крит") && lower.contains("чар"))
+        && lower.contains('%')
+    {
+        caster.inc_spell_crit_chance_pct += val;
+        return;
+    }
+    if (lower.contains("as extra") || lower.contains("в виде дополнительного урона"))
+        && lower.contains('%')
+    {
+        caster.extra_damage_pct += val;
+        return;
+    }
+    if lower.contains("increased spell damage")
+        || lower.contains("увеличение урона от чар")
+        || lower.contains("повышение урона от чар")
+    {
+        caster.inc_spell_damage_pct += val;
+        return;
+    }
+    if lower.contains("increased elemental damage")
+        || lower.contains("увеличение урона от стихий")
+        || lower.contains("повышение урона от стихий")
+    {
+        caster.inc_ele_damage_pct += val;
+        return;
+    }
+    if lower.contains("increased fire damage") || lower.contains("увеличение урона от огня") {
+        caster.inc_fire_damage_pct += val;
+        return;
+    }
+    if lower.contains("increased cold damage") || lower.contains("увеличение урона от холода") {
+        caster.inc_cold_damage_pct += val;
+        return;
+    }
+    if lower.contains("increased lightning damage") || lower.contains("увеличение урона от молнии") {
+        caster.inc_lightning_damage_pct += val;
+        return;
+    }
+    if lower.contains("increased chaos damage") || lower.contains("увеличение урона хаосом") {
+        caster.inc_chaos_damage_pct += val;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -910,5 +1161,65 @@ Adds 20 to 35 Physical Damage
         assert_eq!(stats.affixes.suffixes, 2);
         assert_eq!(stats.affixes.max_prefixes, 3);
         assert_eq!(stats.affixes.max_suffixes, 3);
+    }
+
+    #[test]
+    fn parses_ru_sceptre_with_spirit_and_presence_mods() {
+        let sample = "\
+Класс предмета: Скипетры
+Редкость: Редкий
+Скипетр Костей
+Гремящий скипетр
+--------
+Дух: 142 (augmented)
+--------
+Требуется: Уровень 36, 48 Инт
+--------
+Дарует умение: Уровень 10 Скелет-воин
+--------
+{ Префикс \"Повелителя\" }
++2 к уровню всех умений приспешников
+{ Префикс \"Жара\" }
+Союзники в вашем присутствии наносят дополнительно от 8 до 15 урона от огня к атакам
+{ Суффикс \"вождя\" }
+Союзники в вашем присутствии наносят увеличенный на 38% урон
+Союзники в вашем присутствии имеют повышение скорости атаки на 14%
+";
+        let stats = parse_poe2_weapon(sample).expect("should parse RU sceptre");
+        assert_eq!(stats.kind, WeaponKind::Sceptre);
+        assert!((stats.caster.spirit - 142.0).abs() < 1e-6);
+        assert!(stats.caster.grants_skeletal_warrior);
+        assert_eq!(stats.caster.minion_skill_levels, 2);
+        assert!((stats.caster.ally_inc_damage_pct - 38.0).abs() < 1e-6);
+        assert!((stats.caster.ally_inc_attack_speed_pct - 14.0).abs() < 1e-6);
+        assert_eq!(stats.caster.ally_added_fire, DamageRange::new(8.0, 15.0));
+        assert!(stats.affixes.detected);
+        assert_eq!(stats.affixes.prefixes, 2);
+        assert_eq!(stats.affixes.suffixes, 1);
+    }
+
+    #[test]
+    fn parses_ru_wand_with_spell_and_minion_mods() {
+        let sample = "\
+Класс предмета: Жезлы
+Редкость: Редкий
+Зов Бездны
+Костяной жезл
+--------
+Уровень предмета: 52
+--------
+54% увеличение урона от чар
+18% повышение скорости сотворения чар
++3 к уровню всех умений приспешников
++2 к уровню всех умений чар
++65 к максимуму маны
+";
+        let stats = parse_poe2_weapon(sample).expect("should parse RU wand");
+        assert_eq!(stats.kind, WeaponKind::Wand);
+        assert!((stats.caster.inc_spell_damage_pct - 54.0).abs() < 1e-6);
+        assert!((stats.caster.inc_cast_speed_pct - 18.0).abs() < 1e-6);
+        assert_eq!(stats.caster.minion_skill_levels, 3);
+        assert_eq!(stats.caster.spell_skill_levels, 2);
+        assert!((stats.caster.flat_mana - 65.0).abs() < 1e-6);
     }
 }

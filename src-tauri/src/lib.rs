@@ -3,11 +3,11 @@ pub mod commands;
 pub mod poe2;
 pub mod storage;
 
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
 use clipboard::{start_clipboard_watcher, AppState};
 #[cfg(desktop)]
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 #[cfg(desktop)]
 use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
 
@@ -15,6 +15,7 @@ use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
 pub fn run() {
     let state = AppState::default();
     let watch_flag = Arc::clone(&state.watch_enabled);
+    let overlay_flag = Arc::clone(&state.overlay_mode);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -25,7 +26,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
-                    .with_handler(|app, shortcut, event| {
+                    .with_handler(move |app, shortcut, event| {
                         if event.state == ShortcutState::Pressed
                             && shortcut.matches(Modifiers::ALT, Code::KeyD)
                         {
@@ -33,10 +34,17 @@ pub fn run() {
                                 let visible = win.is_visible().unwrap_or(true);
                                 if visible {
                                     let _ = win.hide();
+                                    let _ = app.emit("poe2:overlay-toggled", false);
                                 } else {
+                                    if overlay_flag.load(Ordering::Relaxed) {
+                                        let _ = win.set_decorations(false);
+                                        let _ = win.set_skip_taskbar(true);
+                                        let _ = win.set_always_on_top(true);
+                                    }
                                     let _ = win.unminimize();
                                     let _ = win.show();
                                     let _ = win.set_focus();
+                                    let _ = app.emit("poe2:overlay-toggled", true);
                                 }
                             }
                         }
@@ -67,8 +75,13 @@ pub fn run() {
             commands::read_clipboard_weapon_cmd,
             commands::set_always_on_top_cmd,
             commands::set_compact_mode_cmd,
+            commands::set_overlay_mode_cmd,
+            commands::hide_window_cmd,
             commands::set_clipboard_watch_cmd,
             commands::get_app_settings_cmd,
+            commands::get_skeleton_catalog_cmd,
+            commands::calculate_skeleton_army_dps_cmd,
+            commands::compare_caster_weapons_cmd,
             commands::parse_gear_cmd,
             commands::read_clipboard_gear_cmd,
             commands::get_character_profile_cmd,

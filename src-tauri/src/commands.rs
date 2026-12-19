@@ -13,6 +13,10 @@ use crate::poe2::gear::{
     aggregate_gear_attack_bonuses, calculate_character_totals, evaluate_gear_swap, parse_poe2_gear,
     CharacterProfile, CharacterTotals, GearItem, GearSlot, GearSwapEvaluation,
 };
+use crate::poe2::minions::{
+    calculate_skeleton_army_dps, compare_caster_weapons, get_skeleton_catalog,
+    CasterWeaponComparison, SkeletonArmyDpsResult, SkeletonArmyInput, SkeletonCatalogEntry,
+};
 use crate::poe2::models::{
     ArmorRuneSpec, CombinedDpsResult, DpsBreakdown, SocketableSpec, UpgradeSimulationInput,
     UpgradeSimulationResult, WeaponComparison, WeaponStats,
@@ -28,6 +32,7 @@ pub struct AppSettings {
     pub watch_enabled: bool,
     pub always_on_top: bool,
     pub compact_mode: bool,
+    pub overlay_mode: bool,
     pub hotkey: String,
 }
 
@@ -140,8 +145,68 @@ pub fn get_app_settings_cmd(state: State<'_, AppState>) -> AppSettings {
         watch_enabled: state.watch_enabled.load(Ordering::Relaxed),
         always_on_top: state.always_on_top.load(Ordering::Relaxed),
         compact_mode: state.compact_mode.load(Ordering::Relaxed),
+        overlay_mode: state.overlay_mode.load(Ordering::Relaxed),
         hotkey: "Alt+D".into(),
     }
+}
+
+#[tauri::command]
+pub fn set_overlay_mode_cmd(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if enabled {
+        let prev_top = state.always_on_top.load(Ordering::Relaxed);
+        state.saved_always_on_top.store(prev_top, Ordering::Relaxed);
+        let _ = window.set_decorations(false);
+        let _ = window.set_skip_taskbar(true);
+        let _ = window.set_always_on_top(true);
+        state.always_on_top.store(true, Ordering::Relaxed);
+        if !state.compact_mode.load(Ordering::Relaxed) {
+            let _ = window.set_size(Size::Logical(LogicalSize::new(860.0, 640.0)));
+        }
+    } else {
+        let restore_top = state.saved_always_on_top.load(Ordering::Relaxed);
+        let _ = window.set_decorations(true);
+        let _ = window.set_skip_taskbar(false);
+        if !state.compact_mode.load(Ordering::Relaxed) {
+            let _ = window.set_always_on_top(restore_top);
+            state.always_on_top.store(restore_top, Ordering::Relaxed);
+            let _ = window.set_size(Size::Logical(LogicalSize::new(1020.0, 740.0)));
+        }
+    }
+    state.overlay_mode.store(enabled, Ordering::Relaxed);
+    Ok(enabled)
+}
+
+#[tauri::command]
+pub fn hide_window_cmd(window: WebviewWindow) -> Result<(), String> {
+    window
+        .hide()
+        .map_err(|e| format!("Не удалось скрыть окно: {e}"))
+}
+
+#[tauri::command]
+pub fn get_skeleton_catalog_cmd() -> Vec<SkeletonCatalogEntry> {
+    get_skeleton_catalog()
+}
+
+#[tauri::command]
+pub fn calculate_skeleton_army_dps_cmd(
+    weapon: WeaponStats,
+    input: SkeletonArmyInput,
+) -> SkeletonArmyDpsResult {
+    calculate_skeleton_army_dps(&weapon, &input)
+}
+
+#[tauri::command]
+pub fn compare_caster_weapons_cmd(
+    current: WeaponStats,
+    candidate: WeaponStats,
+    input: SkeletonArmyInput,
+) -> CasterWeaponComparison {
+    compare_caster_weapons(&current, &candidate, &input)
 }
 
 #[tauri::command]
