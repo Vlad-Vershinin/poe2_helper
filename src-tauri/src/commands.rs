@@ -2,20 +2,24 @@ use std::sync::atomic::Ordering;
 
 use arboard::Clipboard;
 use serde::Serialize;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Size, State, WebviewWindow};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::clipboard::{AppState, ParsedWeaponResponse};
-use crate::poe2::calculator::{calculate_dps, compare_weapons, simulate_upgrade};
+use crate::poe2::calculator::{
+    calculate_dps, calculate_dps_with_gear, compare_weapons, simulate_upgrade,
+};
 use crate::poe2::gear::{
-    calculate_character_totals, evaluate_gear_swap, parse_poe2_gear, CharacterProfile,
-    CharacterTotals, GearItem, GearSlot, GearSwapEvaluation,
+    aggregate_gear_attack_bonuses, calculate_character_totals, evaluate_gear_swap, parse_poe2_gear,
+    CharacterProfile, CharacterTotals, GearItem, GearSlot, GearSwapEvaluation,
 };
 use crate::poe2::models::{
-    DpsBreakdown, SocketableSpec, UpgradeSimulationInput, UpgradeSimulationResult,
-    WeaponComparison, WeaponStats,
+    ArmorRuneSpec, CombinedDpsResult, DpsBreakdown, SocketableSpec, UpgradeSimulationInput,
+    UpgradeSimulationResult, WeaponComparison, WeaponStats,
 };
 use crate::poe2::parser::parse_poe2_weapon;
-use crate::poe2::runes::get_rune_catalog;
+use crate::poe2::runes::{get_armor_rune_catalog, get_rune_catalog};
+use crate::poe2::trade::{build_gear_trade_url, build_weapon_trade_url};
 use crate::storage::{load_character_profile, save_character_profile};
 
 #[derive(Debug, Clone, Serialize)]
@@ -23,6 +27,8 @@ use crate::storage::{load_character_profile, save_character_profile};
 pub struct AppSettings {
     pub watch_enabled: bool,
     pub always_on_top: bool,
+    pub compact_mode: bool,
+    pub hotkey: String,
 }
 
 #[tauri::command]
@@ -35,6 +41,15 @@ pub fn parse_weapon(raw_text: String) -> Result<ParsedWeaponResponse, String> {
 #[tauri::command]
 pub fn calculate_dps_cmd(stats: WeaponStats) -> DpsBreakdown {
     calculate_dps(&stats)
+}
+
+#[tauri::command]
+pub fn calculate_dps_with_gear_cmd(
+    weapon: WeaponStats,
+    profile: CharacterProfile,
+) -> CombinedDpsResult {
+    let bonuses = aggregate_gear_attack_bonuses(&profile);
+    calculate_dps_with_gear(&weapon, &bonuses)
 }
 
 #[tauri::command]
@@ -53,6 +68,11 @@ pub fn compare_weapons_cmd(current: WeaponStats, candidate: WeaponStats) -> Weap
 #[tauri::command]
 pub fn get_rune_catalog_cmd() -> Vec<SocketableSpec> {
     get_rune_catalog()
+}
+
+#[tauri::command]
+pub fn get_armor_rune_catalog_cmd() -> Vec<ArmorRuneSpec> {
+    get_armor_rune_catalog()
 }
 
 #[tauri::command]
@@ -81,6 +101,34 @@ pub fn set_always_on_top_cmd(
 }
 
 #[tauri::command]
+pub fn set_compact_mode_cmd(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if enabled {
+        let prev_top = state.always_on_top.load(Ordering::Relaxed);
+        state.saved_always_on_top.store(prev_top, Ordering::Relaxed);
+        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(340.0, 220.0))));
+        window
+            .set_size(Size::Logical(LogicalSize::new(410.0, 320.0)))
+            .map_err(|e| format!("Не удалось изменить размер окна: {e}"))?;
+        let _ = window.set_always_on_top(true);
+        state.always_on_top.store(true, Ordering::Relaxed);
+    } else {
+        let restore_top = state.saved_always_on_top.load(Ordering::Relaxed);
+        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(440.0, 540.0))));
+        window
+            .set_size(Size::Logical(LogicalSize::new(1020.0, 740.0)))
+            .map_err(|e| format!("Не удалось восстановить размер окна: {e}"))?;
+        let _ = window.set_always_on_top(restore_top);
+        state.always_on_top.store(restore_top, Ordering::Relaxed);
+    }
+    state.compact_mode.store(enabled, Ordering::Relaxed);
+    Ok(enabled)
+}
+
+#[tauri::command]
 pub fn set_clipboard_watch_cmd(state: State<'_, AppState>, enabled: bool) -> bool {
     state.watch_enabled.store(enabled, Ordering::Relaxed);
     enabled
@@ -91,6 +139,8 @@ pub fn get_app_settings_cmd(state: State<'_, AppState>) -> AppSettings {
     AppSettings {
         watch_enabled: state.watch_enabled.load(Ordering::Relaxed),
         always_on_top: state.always_on_top.load(Ordering::Relaxed),
+        compact_mode: state.compact_mode.load(Ordering::Relaxed),
+        hotkey: "Alt+D".into(),
     }
 }
 
@@ -133,6 +183,32 @@ pub fn evaluate_gear_swap_cmd(
     profile: CharacterProfile,
     target_slot: GearSlot,
     candidate: GearItem,
+    simulated_runes: Option<Vec<ArmorRuneSpec>>,
+    active_weapon: Option<WeaponStats>,
 ) -> GearSwapEvaluation {
-    evaluate_gear_swap(&profile, target_slot, &candidate)
+    let runes = simulated_runes.unwrap_or_default();
+    evaluate_gear_swap(&profile, target_slot, &candidate, &runes, active_weapon.as_ref())
+}
+
+#[tauri::command]
+pub fn build_weapon_trade_url_cmd(stats: WeaponStats, league: String, ru_site: bool) -> String {
+    let dps = calculate_dps(&stats);
+    build_weapon_trade_url(&stats, &dps, &league, ru_site)
+}
+
+#[tauri::command]
+pub fn build_gear_trade_url_cmd(item: GearItem, league: String, ru_site: bool) -> String {
+    build_gear_trade_url(&item, &league, ru_site)
+}
+
+#[tauri::command]
+pub fn open_trade_url_cmd(app: AppHandle, url: String) -> Result<(), String> {
+    let allowed = url.starts_with("https://www.pathofexile.com/trade2/")
+        || url.starts_with("https://ru.pathofexile.com/trade2/");
+    if !allowed {
+        return Err("Разрешено открывать только ссылки pathofexile.com/trade2".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| format!("Не удалось открыть браузер: {e}"))
 }

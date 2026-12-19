@@ -1,4 +1,4 @@
-use super::models::{DamageRange, SocketableSpec};
+use super::models::{ArmorRuneSpec, DamageRange, SocketableSpec};
 
 /// Каталог рун для боевого оружия в PoE2 (используется в симуляторе апгрейдов).
 pub fn get_rune_catalog() -> Vec<SocketableSpec> {
@@ -89,5 +89,74 @@ mod tests {
         assert!((perfect.inc_phys_pct - 20.0).abs() < 1e-6);
         let storm = catalog.iter().find(|r| r.id == "greater_storm").unwrap();
         assert_eq!(storm.flat_lightning, DamageRange::new(1.0, 30.0));
+
+        let armor_catalog = get_armor_rune_catalog();
+        assert_eq!(armor_catalog.len(), 8);
+        let mut armor_ids = HashSet::new();
+        for rune in &armor_catalog {
+            assert!(
+                armor_ids.insert(rune.id.as_str()),
+                "duplicate armor rune id: {}",
+                rune.id
+            );
+            assert!(
+                rune.label.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)),
+                "armor rune label must contain Cyrillic: {}",
+                rune.label
+            );
+        }
     }
+}
+
+/// Каталог рун и ядер души для брони и бижутерии (вкладки «Персонаж» и балансировщик резистов).
+pub fn get_armor_rune_catalog() -> Vec<ArmorRuneSpec> {
+    vec![
+        ArmorRuneSpec {
+            id: "empty".into(),
+            label: "Пустое гнездо".into(),
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "desert_armor".into(),
+            label: "Руна пустыни (+14% огня)".into(),
+            fire_res: 14.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "glacial_armor".into(),
+            label: "Ледниковая руна (+14% холода)".into(),
+            cold_res: 14.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "storm_armor".into(),
+            label: "Руна шторма (+14% молнии)".into(),
+            lightning_res: 14.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "iron_armor".into(),
+            label: "Железная руна (+20% защиты)".into(),
+            inc_defense_pct: 20.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "body_armor".into(),
+            label: "Руна тела (+25 ХП)".into(),
+            flat_life: 25.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "mind_armor".into(),
+            label: "Руна разума (+25 маны)".into(),
+            flat_mana: 25.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "chaos_core".into(),
+            label: "Ядро души (+7% хаоса)".into(),
+            chaos_res: 7.0,
+            ..ArmorRuneSpec::default()
+        },
+    ]
 }

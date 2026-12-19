@@ -29,16 +29,17 @@ pub struct ParsedWeaponResponse {
 pub struct AppState {
     pub watch_enabled: Arc<AtomicBool>,
     pub always_on_top: Arc<AtomicBool>,
+    pub compact_mode: Arc<AtomicBool>,
+    pub saved_always_on_top: Arc<AtomicBool>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            // По умолчанию авто-перехват буфера выключен или включён?
-            // Включён, чтобы Ctrl+C в PoE2 сразу работал «из коробки»,
-            // но его можно в один клик выключить в шапке.
             watch_enabled: Arc::new(AtomicBool::new(true)),
             always_on_top: Arc::new(AtomicBool::new(false)),
+            compact_mode: Arc::new(AtomicBool::new(false)),
+            saved_always_on_top: Arc::new(AtomicBool::new(false)),
         }
     }
 }

@@ -75,6 +75,17 @@ pub struct DetectedRune {
     pub chaos: DamageRange,
 }
 
+/// Счётчик префиксов и суффиксов из расширенного описания `Ctrl+Alt+C`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AffixCounts {
+    pub prefixes: u32,
+    pub suffixes: u32,
+    pub max_prefixes: u32,
+    pub max_suffixes: u32,
+    pub detected: bool,
+}
+
 /// Структурированные характеристики оружия, готовые для расчёта и редактирования.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +115,8 @@ pub struct WeaponStats {
     /// Суммарный локальный `% increased Attack Speed`.
     pub local_inc_aps_pct: f64,
     pub detected_runes: Vec<DetectedRune>,
+    #[serde(default)]
+    pub affixes: AffixCounts,
     pub mods: Vec<String>,
     pub warnings: Vec<String>,
     pub raw_text: Option<String>,
@@ -144,6 +157,49 @@ pub struct SocketableSpec {
     pub flat_lightning: DamageRange,
     pub flat_chaos: DamageRange,
     pub inc_aps_pct: f64,
+}
+
+/// Описание руны или ядра души для брони/бижутерии.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ArmorRuneSpec {
+    pub id: String,
+    pub label: String,
+    pub fire_res: f64,
+    pub cold_res: f64,
+    pub lightning_res: f64,
+    pub chaos_res: f64,
+    pub inc_defense_pct: f64,
+    pub flat_life: f64,
+    pub flat_mana: f64,
+}
+
+/// Суммарные атакующие бонусы с колчана, колец, перчаток и амулета.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GearAttackBonuses {
+    pub added_phys: DamageRange,
+    pub added_fire: DamageRange,
+    pub added_cold: DamageRange,
+    pub added_lightning: DamageRange,
+    pub added_chaos: DamageRange,
+    pub inc_attack_speed_pct: f64,
+    pub inc_crit_chance_pct: f64,
+    pub crit_damage_bonus_pct: f64,
+    pub proj_skill_levels: u32,
+    pub sources: Vec<String>,
+}
+
+/// Сводка DPS оружия с учётом надетого колчана/бижутерии.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CombinedDpsResult {
+    pub base: DpsBreakdown,
+    pub combined: DpsBreakdown,
+    pub delta_dps: f64,
+    pub delta_pct: f64,
+    pub proj_skill_levels: u32,
+    pub sources: Vec<String>,
 }
 
 /// Входные параметры для симулятора апгрейда.

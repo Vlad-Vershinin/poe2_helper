@@ -1,4 +1,4 @@
-use super::models::{DamageRange, DetectedRune, ParseError, Rarity, WeaponStats};
+use super::models::{AffixCounts, DamageRange, DetectedRune, ParseError, Rarity, WeaponStats};
 
 const SECTION_DIVIDER: &str = "--------";
 
@@ -52,6 +52,7 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
 
     // 1. Заголовок (первая секция): Item Class, Rarity, Name / Base Type.
     parse_header(sections[0].as_slice(), &mut stats);
+    set_max_affixes(stats.rarity, &mut stats.affixes);
 
     // 2. Остальные секции: свойства, требования, сокеты, флаги, моды.
     let mut has_typed_elemental = false;
@@ -75,6 +76,7 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
         for &line in section {
             // Строки продвинутого описания (Ctrl+Alt+C) вроде `{ Prefix Modifier ... }`
             if line.starts_with('{') && line.ends_with('}') {
+                count_affix_header(line, &mut stats.affixes);
                 continue;
             }
             // Подсказки-напоминания в скобках
@@ -581,7 +583,51 @@ fn parse_rune_line(clean_mod: &str) -> Option<DetectedRune> {
     Some(rune)
 }
 
-fn parse_flat_damage_mod(text: &str) -> Option<DamageRange> {
+pub(crate) fn set_max_affixes(rarity: Rarity, affixes: &mut AffixCounts) {
+    match rarity {
+        Rarity::Rare => {
+            affixes.max_prefixes = 3;
+            affixes.max_suffixes = 3;
+        }
+        Rarity::Magic => {
+            affixes.max_prefixes = 1;
+            affixes.max_suffixes = 1;
+        }
+        _ => {
+            affixes.max_prefixes = 0;
+            affixes.max_suffixes = 0;
+        }
+    }
+}
+
+/// Подсчитывает количество префиксов и суффиксов по строкам заголовков Ctrl+Alt+C (`{ Prefix Modifier ... }`).
+pub(crate) fn count_affix_header(line: &str, affixes: &mut AffixCounts) {
+    let lower = line.to_lowercase();
+    if lower.contains("implicit")
+        || lower.contains("rune")
+        || lower.contains("руна")
+        || lower.contains("enchant")
+        || lower.contains("зачарован")
+        || lower.contains("собственное")
+    {
+        return;
+    }
+    if lower.contains("prefix modifier")
+        || lower.contains("префикс")
+        || (lower.starts_with("{ prefix") && !lower.contains("implicit"))
+    {
+        affixes.prefixes += 1;
+        affixes.detected = true;
+    } else if lower.contains("suffix modifier")
+        || lower.contains("суффикс")
+        || (lower.starts_with("{ suffix") && !lower.contains("implicit"))
+    {
+        affixes.suffixes += 1;
+        affixes.detected = true;
+    }
+}
+
+pub(crate) fn parse_flat_damage_mod(text: &str) -> Option<DamageRange> {
     let mut nums: Vec<f64> = Vec::new();
     let mut buf = String::new();
     for ch in text.chars() {
@@ -829,5 +875,40 @@ Attacks per Second: 1.50
             "requirements line must not leak into mods: {:?}",
             stats.mods
         );
+        assert!(stats.affixes.detected);
+        assert_eq!(stats.affixes.prefixes, 1);
+        assert_eq!(stats.affixes.max_prefixes, 3);
+    }
+
+    #[test]
+    fn counts_prefixes_and_suffixes_from_ctrl_alt_c() {
+        let sample = "\
+Item Class: Bows
+Rarity: Rare
+Night Piercer
+Dualstring Bow
+--------
+Physical Damage: 80-140
+Attacks per Second: 1.30
+--------
+{ Implicit Modifier }
++10% to Fire Resistance (implicit)
+{ Rune }
+Adds 1 to 20 Lightning Damage (rune)
+{ Prefix Modifier \"Flaring\" (Tier: 1) }
+Adds 20 to 35 Physical Damage
+{ Prefix Modifier \"Merciless\" (Tier: 1) }
+170% increased Physical Damage
+{ Suffix Modifier \"of Skill\" (Tier: 2) }
++25 to Dexterity
+{ Suffix Modifier \"of Celebration\" (Tier: 1) }
+14% increased Attack Speed
+";
+        let stats = parse_poe2_weapon(sample).expect("should parse bow with affixes");
+        assert!(stats.affixes.detected);
+        assert_eq!(stats.affixes.prefixes, 2);
+        assert_eq!(stats.affixes.suffixes, 2);
+        assert_eq!(stats.affixes.max_prefixes, 3);
+        assert_eq!(stats.affixes.max_suffixes, 3);
     }
 }

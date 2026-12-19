@@ -1,6 +1,6 @@
 use super::models::{
-    ComparisonVerdict, DamageRange, DpsBreakdown, UpgradeSimulationInput, UpgradeSimulationResult,
-    WeaponComparison, WeaponStats,
+    CombinedDpsResult, ComparisonVerdict, DamageRange, DpsBreakdown, GearAttackBonuses,
+    UpgradeSimulationInput, UpgradeSimulationResult, WeaponComparison, WeaponStats,
 };
 
 /// Безопасный расчёт относительного изменения в процентах.
@@ -58,6 +58,70 @@ pub fn calculate_dps(stats: &WeaponStats) -> DpsBreakdown {
         attacks_per_second: aps,
         crit_chance: stats.crit_chance.max(0.0),
         effective_crit_dps_100,
+    }
+}
+
+/// Вычисляет DPS оружия с учётом плоского урона к атакам, % APS и % крита
+/// с надетого колчана, колец, перчаток и амулета.
+pub fn calculate_dps_with_gear(
+    weapon: &WeaponStats,
+    bonuses: &GearAttackBonuses,
+) -> CombinedDpsResult {
+    let base = calculate_dps(weapon);
+    let aps = (weapon.attacks_per_second.max(0.0)
+        * (1.0 + bonuses.inc_attack_speed_pct / 100.0))
+        .max(0.0);
+
+    let avg_hit_phys = weapon.physical.add(&bonuses.added_phys).average();
+    let avg_hit_fire = weapon.fire.add(&bonuses.added_fire).average();
+    let avg_hit_cold = weapon.cold.add(&bonuses.added_cold).average();
+    let avg_hit_lightning = weapon.lightning.add(&bonuses.added_lightning).average();
+    let avg_hit_ele_untyped = weapon.elemental_untyped.average();
+    let avg_hit_ele = avg_hit_fire + avg_hit_cold + avg_hit_lightning + avg_hit_ele_untyped;
+    let avg_hit_chaos = weapon.chaos.add(&bonuses.added_chaos).average();
+    let avg_hit_total = avg_hit_phys + avg_hit_ele + avg_hit_chaos;
+
+    let phys_dps = avg_hit_phys * aps;
+    let fire_dps = avg_hit_fire * aps;
+    let cold_dps = avg_hit_cold * aps;
+    let lightning_dps = avg_hit_lightning * aps;
+    let elemental_untyped_dps = avg_hit_ele_untyped * aps;
+    let ele_dps = avg_hit_ele * aps;
+    let chaos_dps = avg_hit_chaos * aps;
+    let total_dps = avg_hit_total * aps;
+
+    let crit_chance = (weapon.crit_chance.max(0.0)
+        * (1.0 + bonuses.inc_crit_chance_pct / 100.0))
+        .clamp(0.0, 100.0);
+    // Базовый крит-бонус в PoE2 — +100% + бонусы с колчана/бижутерии.
+    let crit_damage_mult = 1.0 + bonuses.crit_damage_bonus_pct.max(0.0) / 100.0;
+    let effective_crit_dps_100 = total_dps * (1.0 + (crit_chance / 100.0) * crit_damage_mult);
+
+    let combined = DpsBreakdown {
+        phys_dps,
+        fire_dps,
+        cold_dps,
+        lightning_dps,
+        elemental_untyped_dps,
+        ele_dps,
+        chaos_dps,
+        total_dps,
+        avg_hit_phys,
+        avg_hit_ele,
+        avg_hit_chaos,
+        avg_hit_total,
+        attacks_per_second: aps,
+        crit_chance,
+        effective_crit_dps_100,
+    };
+
+    CombinedDpsResult {
+        delta_dps: combined.total_dps - base.total_dps,
+        delta_pct: pct_delta(base.total_dps, combined.total_dps),
+        proj_skill_levels: bonuses.proj_skill_levels,
+        sources: bonuses.sources.clone(),
+        base,
+        combined,
     }
 }
 
@@ -301,5 +365,34 @@ mod tests {
         assert_eq!(pct_delta(0.0, 0.0), 0.0);
         assert_eq!(pct_delta(0.0, 50.0), 100.0);
         assert!((pct_delta(200.0, 250.0) - 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn quiver_and_gear_bonuses_increase_weapon_dps() {
+        let bow = WeaponStats {
+            physical: DamageRange::new(50.0, 100.0),
+            attacks_per_second: 1.2,
+            crit_chance: 5.0,
+            ..WeaponStats::default()
+        };
+        let bonuses = GearAttackBonuses {
+            added_phys: DamageRange::new(10.0, 20.0),
+            inc_attack_speed_pct: 10.0,
+            inc_crit_chance_pct: 20.0,
+            crit_damage_bonus_pct: 25.0,
+            proj_skill_levels: 2,
+            sources: vec!["Колчан".into()],
+            ..GearAttackBonuses::default()
+        };
+
+        let res = calculate_dps_with_gear(&bow, &bonuses);
+        // base avg = 75 * 1.2 = 90.0
+        assert!((res.base.total_dps - 90.0).abs() < 1e-6);
+        // combined avg = 90 * (1.2 * 1.1 = 1.32) = 118.8
+        assert!((res.combined.total_dps - 118.8).abs() < 1e-6);
+        assert!((res.combined.crit_chance - 6.0).abs() < 1e-6);
+        assert_eq!(res.proj_skill_levels, 2);
+        // effective crit dps = 118.8 * (1 + 0.06 * 1.25) = 118.8 * 1.075 = 127.71
+        assert!((res.combined.effective_crit_dps_100 - 127.71).abs() < 1e-6);
     }
 }
