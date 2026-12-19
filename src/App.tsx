@@ -53,6 +53,43 @@ interface ToastState {
   kind: "info" | "success" | "error";
 }
 
+function approxEq(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 0.01;
+}
+
+function rangeApproxEq(a: { min: number; max: number }, b: { min: number; max: number }): boolean {
+  return approxEq(a.min, b.min) && approxEq(a.max, b.max);
+}
+
+function matchDetectedRune(
+  detected: WeaponStats["detectedRunes"][number],
+  index: number,
+  runes: SocketableSpec[]
+): SocketableSpec {
+  const z = { min: 0, max: 0 };
+  const match = runes.find(
+    (r) =>
+      r.id !== "empty" &&
+      approxEq(r.incPhysPct, detected.incPhysPct) &&
+      rangeApproxEq(r.flatFire, detected.fire) &&
+      rangeApproxEq(r.flatCold, detected.cold) &&
+      rangeApproxEq(r.flatLightning, detected.lightning) &&
+      rangeApproxEq(r.flatChaos, detected.chaos)
+  );
+  if (match) return match;
+  return {
+    id: `detected_${index}`,
+    label: `Вставлена: ${detected.description}`,
+    incPhysPct: detected.incPhysPct,
+    flatPhys: z,
+    flatFire: detected.fire,
+    flatCold: detected.cold,
+    flatLightning: detected.lightning,
+    flatChaos: detected.chaos,
+    incApsPct: 0,
+  };
+}
+
 function buildDefaultSimInput(
   stats: WeaponStats,
   runes: SocketableSpec[]
@@ -68,11 +105,15 @@ function buildDefaultSimInput(
     flatChaos: { min: 0, max: 0 },
     incApsPct: 0,
   };
-  const slotCount = Math.max(stats.sockets, stats.detectedRunes.length, 0);
+  const slotCount = Math.min(Math.max(stats.sockets, stats.detectedRunes.length, 0), 4);
+  const sockets = Array.from({ length: slotCount }, (_, idx) => {
+    const detected = stats.detectedRunes[idx];
+    return detected ? matchDetectedRune(detected, idx, runes) : empty;
+  });
   return {
     targetQuality: stats.quality,
-    replaceExistingRunes: false,
-    sockets: Array.from({ length: Math.min(slotCount, 4) }, () => empty),
+    replaceExistingRunes: stats.detectedRunes.length > 0,
+    sockets,
     extraIncPhysPct: 0,
     extraIncApsPct: 0,
   };

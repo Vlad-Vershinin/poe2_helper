@@ -52,13 +52,13 @@ pub fn get_rune_catalog() -> Vec<SocketableSpec> {
         },
         SocketableSpec {
             id: "storm".into(),
-            label: "Грозовая руна (+1–20 молния)".into(),
+            label: "Руна шторма (+1–20 молния)".into(),
             flat_lightning: DamageRange::new(1.0, 20.0),
             ..SocketableSpec::default()
         },
         SocketableSpec {
             id: "greater_storm".into(),
-            label: "Большая грозовая руна (+1–30 молния)".into(),
+            label: "Большая руна шторма (+1–30 молния)".into(),
             flat_lightning: DamageRange::new(1.0, 30.0),
             ..SocketableSpec::default()
         },

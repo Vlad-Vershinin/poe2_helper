@@ -82,6 +82,11 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
                 continue;
             }
 
+            // Однострочные требования вроде `Требуется: Уровень 33, 60 Ловк`
+            if line.starts_with("Requires:") || line.starts_with("Требуется:") {
+                continue;
+            }
+
             if line == "Corrupted" || line == "Осквернено" {
                 stats.corrupted = true;
                 section_had_property = true;
@@ -177,6 +182,7 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
                     "Critical Hit Chance:",
                     "Critical Strike Chance:",
                     "Шанс критического удара:",
+                    "Шанс крит. попадания:",
                 ],
             ) {
                 if let Some(crit) = extract_first_f64(val) {
@@ -205,15 +211,16 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
                     || line.contains("(руна)")
                     || line.contains("(enchant)")
                     || in_socket_section_just_passed && section.iter().all(|l| l.contains("(rune)") || l.contains("(руна)"));
-                let clean_mod = strip_trailing_tags(line);
-                if clean_mod.is_empty() {
+                let clean_mod_raw = strip_trailing_tags(line);
+                if clean_mod_raw.is_empty() {
                     continue;
                 }
+                let clean_mod = strip_roll_annotations(clean_mod_raw);
 
                 stats.mods.push(line.to_string());
 
                 if is_rune {
-                    if let Some(rune) = parse_rune_line(clean_mod) {
+                    if let Some(rune) = parse_rune_line(&clean_mod) {
                         stats.local_inc_phys_pct += rune.inc_phys_pct;
                         stats.local_inc_phys_from_runes_pct += rune.inc_phys_pct;
                         stats.detected_runes.push(rune);
@@ -222,13 +229,13 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
                 }
 
                 // Локальные % increased Physical Damage (игнорируем глобальные формулировки)
-                if let Some(pct) = parse_local_inc_phys_pct(clean_mod) {
+                if let Some(pct) = parse_local_inc_phys_pct(&clean_mod) {
                     stats.local_inc_phys_pct += pct;
                     continue;
                 }
 
                 // Локальные % increased Attack Speed
-                if let Some(pct) = parse_local_inc_aps_pct(clean_mod) {
+                if let Some(pct) = parse_local_inc_aps_pct(&clean_mod) {
                     stats.local_inc_aps_pct += pct;
                 }
             }
@@ -266,7 +273,7 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
         && stats.quality == 0
     {
         stats.warnings.push(
-            "Физический урон помечен (augmented), но локальный % increased Physical Damage не найден в модах. Если в оружии есть % физ. урона, укажи его вручную перед симуляцией Iron Rune."
+            "Физический урон помечен (augmented), но локальный % increased Physical Damage не найден в модах. Если в оружии есть % физ. урона, укажи его вручную перед симуляцией Железных рун."
                 .to_string(),
         );
     }
@@ -274,30 +281,36 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
     Ok(stats)
 }
 
-fn parse_header(lines: &[&str], stats: &mut WeaponStats) {
+pub(crate) fn parse_header_common(lines: &[&str]) -> (String, String, String, Rarity) {
+    let mut item_class = String::new();
+    let mut rarity = Rarity::Unknown;
     let mut title_lines: Vec<&str> = Vec::new();
 
     for &line in lines {
         if let Some(val) = strip_any_prefix(line, &["Item Class:", "Класс предмета:"]) {
-            stats.item_class = val.trim().to_string();
+            item_class = val.trim().to_string();
         } else if let Some(val) = strip_any_prefix(line, &["Rarity:", "Редкость:"]) {
-            stats.rarity = parse_rarity(val.trim());
+            rarity = parse_rarity(val.trim());
         } else {
             title_lines.push(line);
         }
     }
 
-    match title_lines.as_slice() {
-        [single] => {
-            stats.name = (*single).to_string();
-            stats.base_type = (*single).to_string();
-        }
-        [name, base, ..] => {
-            stats.name = (*name).to_string();
-            stats.base_type = (*base).to_string();
-        }
-        [] => {}
-    }
+    let (name, base_type) = match title_lines.as_slice() {
+        [single] => ((*single).to_string(), (*single).to_string()),
+        [name, base, ..] => ((*name).to_string(), (*base).to_string()),
+        [] => (String::new(), String::new()),
+    };
+
+    (name, base_type, item_class, rarity)
+}
+
+fn parse_header(lines: &[&str], stats: &mut WeaponStats) {
+    let (name, base_type, item_class, rarity) = parse_header_common(lines);
+    stats.name = name;
+    stats.base_type = base_type;
+    stats.item_class = item_class;
+    stats.rarity = rarity;
 }
 
 fn parse_rarity(value: &str) -> Rarity {
@@ -311,7 +324,7 @@ fn parse_rarity(value: &str) -> Rarity {
 }
 
 /// Проверяет список возможных префиксов и возвращает хвост строки после совпадения.
-fn strip_any_prefix<'a>(line: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+pub(crate) fn strip_any_prefix<'a>(line: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     for prefix in prefixes {
         if let Some(rest) = line.strip_prefix(prefix) {
             return Some(rest.trim());
@@ -320,7 +333,7 @@ fn strip_any_prefix<'a>(line: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     None
 }
 
-fn strip_trailing_tags(line: &str) -> &str {
+pub(crate) fn strip_trailing_tags(line: &str) -> &str {
     let mut s = line.trim();
     loop {
         if s.ends_with(')') {
@@ -334,7 +347,40 @@ fn strip_trailing_tags(line: &str) -> &str {
     s
 }
 
-fn extract_first_u32(s: &str) -> Option<u32> {
+/// Удаляет аннотации диапазонов роллов из Ctrl+Alt+C, идущие сразу после числа:
+/// `40(40-49)%` → `40%`, `5(4-6) до 9(7-10)` → `5 до 9`, `+11(9-12)` → `+11`.
+/// Обычные теги с пробелом вроде `(rune)` / `(augmented)` не трогаются.
+pub(crate) fn strip_roll_annotations(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '(' && i > 0 && chars[i - 1].is_ascii_digit() {
+            let mut j = i + 1;
+            let mut has_digit = false;
+            let mut only_roll_chars = true;
+            while j < chars.len() && chars[j] != ')' {
+                let c = chars[j];
+                if c.is_ascii_digit() {
+                    has_digit = true;
+                } else if !matches!(c, '-' | '–' | '—' | '.' | ',' | ' ') {
+                    only_roll_chars = false;
+                    break;
+                }
+                j += 1;
+            }
+            if has_digit && only_roll_chars && j < chars.len() && chars[j] == ')' {
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+pub(crate) fn extract_first_u32(s: &str) -> Option<u32> {
     let digits: String = s
         .chars()
         .skip_while(|c| !c.is_ascii_digit())
@@ -343,7 +389,7 @@ fn extract_first_u32(s: &str) -> Option<u32> {
     digits.parse::<u32>().ok()
 }
 
-fn extract_first_f64(s: &str) -> Option<f64> {
+pub(crate) fn extract_first_f64(s: &str) -> Option<f64> {
     let normalized = s.replace(',', ".");
     let mut num = String::new();
     let mut started = false;
@@ -437,7 +483,7 @@ fn parse_elemental_summary_line(
     untyped
 }
 
-fn count_sockets(value: &str) -> u32 {
+pub(crate) fn count_sockets(value: &str) -> u32 {
     // В PoE2 сокеты обычно выглядят как `Sockets: S S` (или `S S S`).
     let count = value
         .split_whitespace()
@@ -730,5 +776,58 @@ Attacks per Second: 1.50
 ";
         let stats = parse_poe2_weapon(sample).expect("should parse spear");
         assert_eq!(stats.elemental_untyped, DamageRange::new(25.0, 45.0));
+    }
+
+    #[test]
+    fn parses_real_ru_ctrl_alt_c_bow_with_storm_rune() {
+        let sample = "\
+Класс предмета: Луки
+Редкость: Редкий
+Почётный искуситель
+Лук культиста
+--------
+Качество: +2% (augmented)
+Физический урон: 31-53 (augmented)
+Урон от стихий: 5-9 (fire), 11-22 (cold), 1-20 (lightning)
+Урон хаосом: 7-19 (augmented)
+Шанс крит. попадания: 6.50%
+Атак в секунду: 1.29 (augmented)
+--------
+Требуется: Уровень 33, 60 Ловк
+--------
+Гнёзда: S
+--------
+Уровень предмета: 33
+--------
+{ Rune }
+Добавляет от 1 до 20 урона от молнии (rune)
+--------
+{ Prefix Modifier \"Почтенный\" (Tier: 3) }
+Добавляет от 5(4-6) до 9(7-10) урона от огня
+Добавляет от 11(11-15) до 22(17-24) урона от холода
+40(40-49)% увеличение физического урона
++11(9-12) к ловкости
+7% повышение скорости атаки
+";
+        let stats = parse_poe2_weapon(sample).expect("should parse RU Ctrl+Alt+C bow");
+        assert_eq!(stats.name, "Почётный искуситель");
+        assert_eq!(stats.base_type, "Лук культиста");
+        assert_eq!(stats.quality, 2);
+        assert_eq!(stats.sockets, 1);
+        assert!((stats.crit_chance - 6.50).abs() < 1e-6);
+        assert!((stats.attacks_per_second - 1.29).abs() < 1e-6);
+        assert_eq!(stats.fire, DamageRange::new(5.0, 9.0));
+        assert_eq!(stats.cold, DamageRange::new(11.0, 22.0));
+        assert_eq!(stats.lightning, DamageRange::new(1.0, 20.0));
+        assert_eq!(stats.chaos, DamageRange::new(7.0, 19.0));
+        assert_eq!(stats.detected_runes.len(), 1);
+        assert_eq!(stats.detected_runes[0].lightning, DamageRange::new(1.0, 20.0));
+        assert!((stats.local_inc_phys_pct - 40.0).abs() < 1e-6);
+        assert!((stats.local_inc_aps_pct - 7.0).abs() < 1e-6);
+        assert!(
+            !stats.mods.iter().any(|m| m.starts_with("Требуется:")),
+            "requirements line must not leak into mods: {:?}",
+            stats.mods
+        );
     }
 }

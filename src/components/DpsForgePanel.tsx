@@ -212,7 +212,7 @@ export function DpsForgePanel({
             className="btn btn-sm"
             onClick={() => applyQuickBuild(20, "greater_storm", Math.max(socketCount, 2))}
           >
-            Q20 + 2× Большая грозовая
+            Q20 + 2× Большая руна шторма
           </button>
         </div>
 
@@ -293,6 +293,11 @@ export function DpsForgePanel({
                       aria-label={`Руна для гнезда ${idx + 1}`}
                       onChange={(e) => handleSocketChange(idx, e.target.value)}
                     >
+                      {sock.id.startsWith("detected_") && (
+                        <option key={sock.id} value={sock.id}>
+                          {sock.label}
+                        </option>
+                      )}
                       {runes.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.label}

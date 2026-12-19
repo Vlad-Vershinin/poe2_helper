@@ -302,7 +302,7 @@ function previewParseWeapon(raw: string): WeaponStats {
   const qMatch = raw.match(/(?:Quality|Качество):\s*\+?(\d+)%/i);
   const ilvlMatch = raw.match(/(?:Item Level|Уровень предмета):\s*(\d+)/i);
   const apsMatch = raw.match(/(?:Attacks per Second|Атак в секунду):\s*([\d.,]+)/i);
-  const critMatch = raw.match(/(?:Critical Hit Chance|Critical Strike Chance|Шанс критического удара):\s*([\d.,]+)%/i);
+  const critMatch = raw.match(/(?:Critical Hit Chance|Critical Strike Chance|Шанс критического удара|Шанс крит\.\s*попадания):\s*([\d.,]+)%/i);
   const sockMatch = raw.match(/(?:Sockets|Гн[ёе]зда):\s*([^\r\n]+)/i);
   const incPhysMatches = [...raw.matchAll(/(\d+)(?:\([\d-]+\))?%\s*(?:increased Physical Damage|увеличение физического урона|повышение физического урона)/gi)];
   const localIncPhysPct = incPhysMatches.reduce((acc, m) => acc + Number(m[1]), 0);
@@ -359,6 +359,6 @@ const PREVIEW_RUNES: SocketableSpec[] = [
   { id: "desert", label: "Руна пустыни (+7–11 огонь)", incPhysPct: 0, flatPhys: Z, flatFire: { min: 7, max: 11 }, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
   { id: "glacial", label: "Ледниковая руна (+6–10 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 6, max: 10 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
   { id: "greater_glacial", label: "Большая ледниковая руна (+9–15 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 9, max: 15 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "storm", label: "Грозовая руна (+1–20 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 20 }, flatChaos: Z, incApsPct: 0 },
-  { id: "greater_storm", label: "Большая грозовая руна (+1–30 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 30 }, flatChaos: Z, incApsPct: 0 },
+  { id: "storm", label: "Руна шторма (+1–20 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 20 }, flatChaos: Z, incApsPct: 0 },
+  { id: "greater_storm", label: "Большая руна шторма (+1–30 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 30 }, flatChaos: Z, incApsPct: 0 },
 ];
