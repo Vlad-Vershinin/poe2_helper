@@ -7,6 +7,7 @@ import type {
   GearItem,
   GearSlot,
   GearSwapEvaluation,
+  SkeletonArmyDpsResult,
   UpgradeSimulationResult,
   WeaponStats,
 } from "../types/poe2";
@@ -22,6 +23,7 @@ interface MiniHudViewProps {
   activeDps: DpsBreakdown;
   simResult: UpgradeSimulationResult | null;
   combinedDps: CombinedDpsResult | null;
+  armyResult: SkeletonArmyDpsResult | null;
   includeGearInDps: boolean;
   gearCandidate: GearItem | null;
   gearCandidateSlot: GearSlot | null;
@@ -42,6 +44,7 @@ export function MiniHudView({
   activeDps,
   simResult,
   combinedDps,
+  armyResult,
   includeGearInDps,
   gearCandidate,
   gearCandidateSlot,
@@ -74,7 +77,7 @@ export function MiniHudView({
 
   return (
     <div className="mini-hud">
-      <header className="mini-hud-bar">
+      <header className="mini-hud-bar" data-tauri-drag-region="">
         <div className="mini-hud-left">
           <span className="mini-hud-brand">PoE2 HUD</span>
           <span className="hotkey-chip" title="Показать или скрыть окно поверх игры">
@@ -145,42 +148,70 @@ export function MiniHudView({
               </button>
             </div>
 
-            <div className="mini-dps-row tabular">
-              <span className="mini-dps-big">{fmtDps(shownDps.totalDps)}</span>
-              <span className="dps-unit">DPS</span>
-              {hasSim && simResult && !includeGearInDps && (
-                <span
-                  className={`delta-pill ${
-                    simResult.deltaTotalDps >= 0 ? "up" : "down"
-                  }`}
-                  style={{ fontSize: 11, padding: "2px 7px" }}
-                >
-                  {fmtSignedPct(simResult.deltaTotalPct)}
-                </span>
-              )}
-              {includeGearInDps && combinedDps && Math.abs(combinedDps.deltaDps) > 0.05 && (
-                <span className="delta-pill up" style={{ fontSize: 11, padding: "2px 7px" }}>
-                  {fmtSignedDps(combinedDps.deltaDps)} от шмота
-                </span>
-              )}
-            </div>
+            {activeStats.kind && activeStats.kind !== "martial" && armyResult ? (
+              <>
+                <div className="mini-dps-row tabular">
+                  <span className="mini-dps-big">{fmtDps(armyResult.totalDps)}</span>
+                  <span className="dps-unit">DPS скелетов</span>
+                </div>
+                <div className="mini-stats-line tabular">
+                  <span className={armyResult.overSpirit ? "text-down" : ""}>
+                    Дух {Math.round(armyResult.spiritUsed)}/{Math.round(armyResult.spiritAvailable)}
+                  </span>
+                  <span>Скелетов {armyResult.totalMinions}</span>
+                  <span>Ур. {armyResult.effectiveGemLevel}</span>
+                </div>
+                <div className="mini-stats-line tabular text-muted">
+                  <span>+Ур. присп. {activeStats.caster?.minionSkillLevels ?? 0}</span>
+                  <span>+Ур. чар {activeStats.caster?.spellSkillLevels ?? 0}</span>
+                  {activeStats.affixes?.detected && (
+                    <span>
+                      П {activeStats.affixes.prefixes}/{activeStats.affixes.maxPrefixes} · С{" "}
+                      {activeStats.affixes.suffixes}/{activeStats.affixes.maxSuffixes}
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="mini-dps-row tabular">
+                  <span className="mini-dps-big">{fmtDps(shownDps.totalDps)}</span>
+                  <span className="dps-unit">DPS</span>
+                  {hasSim && simResult && !includeGearInDps && (
+                    <span
+                      className={`delta-pill ${
+                        simResult.deltaTotalDps >= 0 ? "up" : "down"
+                      }`}
+                      style={{ fontSize: 11, padding: "2px 7px" }}
+                    >
+                      {fmtSignedPct(simResult.deltaTotalPct)}
+                    </span>
+                  )}
+                  {includeGearInDps && combinedDps && Math.abs(combinedDps.deltaDps) > 0.05 && (
+                    <span className="delta-pill up" style={{ fontSize: 11, padding: "2px 7px" }}>
+                      {fmtSignedDps(combinedDps.deltaDps)} от шмота
+                    </span>
+                  )}
+                </div>
 
-            <div className="mini-stats-line tabular">
-              <span>Физ {fmtDps(shownDps.physDps)}</span>
-              <span>Стих {fmtDps(shownDps.eleDps)}</span>
-              <span>Хаос {fmtDps(shownDps.chaosDps)}</span>
-            </div>
+                <div className="mini-stats-line tabular">
+                  <span>Физ {fmtDps(shownDps.physDps)}</span>
+                  <span>Стих {fmtDps(shownDps.eleDps)}</span>
+                  <span>Хаос {fmtDps(shownDps.chaosDps)}</span>
+                </div>
 
-            <div className="mini-stats-line tabular text-muted">
-              <span>{fmtNum(shownDps.attacksPerSecond, 2)} ат/с</span>
-              <span>Крит {fmtNum(shownDps.critChance, 2)}%</span>
-              {activeStats.affixes?.detected && (
-                <span>
-                  П {activeStats.affixes.prefixes}/{activeStats.affixes.maxPrefixes} · С{" "}
-                  {activeStats.affixes.suffixes}/{activeStats.affixes.maxSuffixes}
-                </span>
-              )}
-            </div>
+                <div className="mini-stats-line tabular text-muted">
+                  <span>{fmtNum(shownDps.attacksPerSecond, 2)} ат/с</span>
+                  <span>Крит {fmtNum(shownDps.critChance, 2)}%</span>
+                  {activeStats.affixes?.detected && (
+                    <span>
+                      П {activeStats.affixes.prefixes}/{activeStats.affixes.maxPrefixes} · С{" "}
+                      {activeStats.affixes.suffixes}/{activeStats.affixes.maxSuffixes}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
 

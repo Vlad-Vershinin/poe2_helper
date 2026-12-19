@@ -6,12 +6,15 @@ import {
   calculateCharacterTotals,
   calculateDps,
   calculateDpsWithGear,
+  calculateSkeletonArmyDps,
   defaultCharacterProfile,
   emptyWeaponStats,
   getAppSettings,
   getArmorRuneCatalog,
   getCharacterProfile,
   getRuneCatalog,
+  getSkeletonCatalog,
+  hideWindow,
   isTauriRuntime,
   onClipboardGear,
   onClipboardNotice,
@@ -25,12 +28,14 @@ import {
   setAlwaysOnTop,
   setClipboardWatch,
   setCompactMode,
+  setOverlayMode,
   simulateUpgrade,
 } from "./lib/api";
 import { TopBar, type AppTab } from "./components/TopBar";
 import { EmptyWorkbench } from "./components/EmptyWorkbench";
 import { PoeTooltipCard } from "./components/PoeTooltipCard";
 import { DpsForgePanel } from "./components/DpsForgePanel";
+import { CasterMinionForgePanel } from "./components/CasterMinionForgePanel";
 import { ManualStatsEditor } from "./components/ManualStatsEditor";
 import { HistoryStrip } from "./components/HistoryStrip";
 import { CompareView } from "./components/CompareView";
@@ -46,12 +51,39 @@ import type {
   GearItem,
   GearSlot,
   GearSwapEvaluation,
+  SkeletonArmyDpsResult,
+  SkeletonArmyInput,
+  SkeletonCatalogEntry,
   SocketableSpec,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
   WeaponHistoryEntry,
   WeaponStats,
 } from "./types/poe2";
+
+const SKELETON_INPUT_KEY = "poe2_dps_forge_skeleton_input_v1";
+
+function loadInitialSkeletonInput(): SkeletonArmyInput {
+  const fallback: SkeletonArmyInput = {
+    gemLevel: 12,
+    baseSpirit: 100,
+    gearSpirit: 0,
+    extraMinionDamagePct: 0,
+    extraMinionSpeedPct: 0,
+    extraMinionLevels: 0,
+    selections: [
+      { kind: "arsonist", count: 2 },
+      { kind: "warrior", count: 2 },
+    ],
+  };
+  try {
+    const raw = localStorage.getItem(SKELETON_INPUT_KEY);
+    if (raw) return { ...fallback, ...(JSON.parse(raw) as Partial<SkeletonArmyInput>) };
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
 
 const EMPTY_TOTALS: CharacterTotals = {
   armour: 0,
@@ -179,10 +211,15 @@ export function App() {
   const runesRef = useRef<SocketableSpec[]>([]);
   runesRef.current = runes;
   const [armorRunes, setArmorRunes] = useState<ArmorRuneSpec[]>([]);
+  const [skeletonCatalog, setSkeletonCatalog] = useState<SkeletonCatalogEntry[]>([]);
+  const [skeletonInput, setSkeletonInput] = useState<SkeletonArmyInput>(loadInitialSkeletonInput);
+  const [skeletonResult, setSkeletonResult] = useState<SkeletonArmyDpsResult | null>(null);
 
   const [watchEnabled, setWatchEnabled] = useState(isTauri);
   const [alwaysOnTopState, setAlwaysOnTopState] = useState(false);
   const [compactMode, setCompactModeState] = useState(false);
+  const [overlayMode, setOverlayModeState] = useState(false);
+  const [overlayTipDismissed, setOverlayTipDismissed] = useState(false);
   const [hotkey, setHotkey] = useState("Alt+D");
   const [hudFocus, setHudFocus] = useState<"weapon" | "gear">("weapon");
   const [includeGearInDps, setIncludeGearInDps] = useState(true);
@@ -265,24 +302,27 @@ export function App() {
     [pushHistory]
   );
 
-  // Инициализация: настройки, каталоги рун и сохранённый профиль персонажа.
+  // Инициализация: настройки, каталоги рун/скелетов и сохранённый профиль персонажа.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [settings, runeList, armorRuneList, savedProfile] = await Promise.all([
+      const [settings, runeList, armorRuneList, skelList, savedProfile] = await Promise.all([
         getAppSettings(),
         getRuneCatalog(),
         getArmorRuneCatalog(),
+        getSkeletonCatalog(),
         getCharacterProfile(),
       ]);
       if (cancelled) return;
       setWatchEnabled(settings.watchEnabled);
       setAlwaysOnTopState(settings.alwaysOnTop);
       setCompactModeState(settings.compactMode ?? false);
+      setOverlayModeState(settings.overlayMode ?? false);
       setHotkey(settings.hotkey ?? "Alt+D");
       setRunes(runeList);
       runesRef.current = runeList;
       setArmorRunes(armorRuneList);
+      setSkeletonCatalog(skelList);
       setProfile(savedProfile);
       profileRef.current = savedProfile;
       const totals = await calculateCharacterTotals(savedProfile);
@@ -292,6 +332,50 @@ export function App() {
       cancelled = true;
     };
   }, []);
+
+  // Сохраняем выбранную армию скелетов локально.
+  useEffect(() => {
+    try {
+      localStorage.setItem(SKELETON_INPUT_KEY, JSON.stringify(skeletonInput));
+    } catch {
+      // ignore storage errors
+    }
+  }, [skeletonInput]);
+
+  // Пересчёт армии скелетов, когда активен жезл / скипетр / посох заклинателя.
+  useEffect(() => {
+    if (!activeStats || !activeStats.kind || activeStats.kind === "martial") {
+      setSkeletonResult(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const res = await calculateSkeletonArmyDps(activeStats, {
+        ...skeletonInput,
+        gearSpirit: charTotals.spirit,
+      });
+      if (!cancelled) setSkeletonResult(res);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStats, skeletonInput, charTotals.spirit]);
+
+  // В режиме оверлея без рамки клавиша `Esc` мгновенно скрывает окно обратно в игру.
+  useEffect(() => {
+    if (!overlayMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        target.blur();
+        return;
+      }
+      void hideWindow();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [overlayMode]);
 
   const persistProfile = useCallback(
     async (next: CharacterProfile) => {
@@ -585,6 +669,31 @@ export function App() {
     }
   };
 
+  const handleToggleOverlayMode = async () => {
+    try {
+      const next = !overlayMode;
+      const applied = await setOverlayMode(next);
+      setOverlayModeState(applied);
+      if (applied) {
+        setAlwaysOnTopState(true);
+        setOverlayTipDismissed(false);
+        showToast("Оверлей включён: Alt+D — показать/скрыть, Esc — скрыть", "info");
+      } else {
+        showToast("Обычный оконный режим восстановлен", "info");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const handleHideWindow = async () => {
+    try {
+      await hideWindow();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
   const handleOpenWeaponTrade = async () => {
     if (!activeStats) return;
     try {
@@ -660,6 +769,7 @@ export function App() {
           activeDps={activeDps}
           simResult={simResult}
           combinedDps={combinedDps}
+          armyResult={skeletonResult}
           includeGearInDps={includeGearInDps}
           gearCandidate={gearCandidate}
           gearCandidateSlot={gearCandidateSlot}
@@ -701,6 +811,9 @@ export function App() {
         onToggleWatch={handleToggleWatch}
         alwaysOnTop={alwaysOnTopState}
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
+        overlayMode={overlayMode}
+        onToggleOverlayMode={handleToggleOverlayMode}
+        onHideWindow={handleHideWindow}
         onEnterCompactMode={handleToggleCompactMode}
         hotkey={hotkey}
         onReadClipboard={handleReadClipboard}
@@ -708,6 +821,22 @@ export function App() {
       />
 
       <main className="app-main">
+        {overlayMode && !overlayTipDismissed && (
+          <div className="preview-note" style={{ justifyContent: "space-between" }}>
+            <span>
+              <strong>Режим оверлея:</strong> тяни за шапку, <kbd>Alt+D</kbd> показать/скрыть,{" "}
+              <kbd>Esc</kbd> скрыть. Чтобы игра не сворачивалась, поставь в PoE2{" "}
+              <strong>«Оконный на весь экран»</strong>.
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setOverlayTipDismissed(true)}
+            >
+              Понял
+            </button>
+          </div>
+        )}
         {!isTauri && (
           <div className="preview-note">
             <Info size={13} style={{ color: "var(--accent-sim)", flexShrink: 0 }} />
@@ -751,23 +880,34 @@ export function App() {
                   )}
                 </div>
 
-                <DpsForgePanel
-                  stats={activeStats}
-                  dps={activeDps}
-                  combinedDps={combinedDps}
-                  includeGearInDps={includeGearInDps}
-                  onToggleIncludeGear={() => setIncludeGearInDps((v) => !v)}
-                  runes={runes}
-                  simInput={simInput}
-                  result={simResult}
-                  focusedSocketIndex={focusedSocketIndex}
-                  socketRefs={socketRefs}
-                  onSimChange={setSimInput}
-                  onSimReset={() => {
-                    setSimInput(buildDefaultSimInput(activeStats, runes));
-                    setFocusedSocketIndex(null);
-                  }}
-                />
+                {activeStats.kind && activeStats.kind !== "martial" ? (
+                  <CasterMinionForgePanel
+                    weapon={activeStats}
+                    catalog={skeletonCatalog}
+                    input={skeletonInput}
+                    result={skeletonResult}
+                    gearSpirit={charTotals.spirit}
+                    onChange={setSkeletonInput}
+                  />
+                ) : (
+                  <DpsForgePanel
+                    stats={activeStats}
+                    dps={activeDps}
+                    combinedDps={combinedDps}
+                    includeGearInDps={includeGearInDps}
+                    onToggleIncludeGear={() => setIncludeGearInDps((v) => !v)}
+                    runes={runes}
+                    simInput={simInput}
+                    result={simResult}
+                    focusedSocketIndex={focusedSocketIndex}
+                    socketRefs={socketRefs}
+                    onSimChange={setSimInput}
+                    onSimReset={() => {
+                      setSimInput(buildDefaultSimInput(activeStats, runes));
+                      setFocusedSocketIndex(null);
+                    }}
+                  />
+                )}
               </div>
 
               <HistoryStrip
@@ -896,6 +1036,7 @@ export function App() {
             candidate={candidateSlot}
             activeWeapon={activeStats}
             runes={runes}
+            skeletonInput={{ ...skeletonInput, gearSpirit: charTotals.spirit }}
             onSwap={() => {
               const prevA = currentSlot;
               setCurrentSlot(candidateSlot);

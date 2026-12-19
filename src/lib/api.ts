@@ -4,6 +4,8 @@ import type {
   AffixCounts,
   AppSettings,
   ArmorRuneSpec,
+  CasterWeaponComparison,
+  CasterWeaponStats,
   CharacterProfile,
   CharacterTotals,
   CombinedDpsResult,
@@ -15,11 +17,17 @@ import type {
   GearSwapEvaluation,
   GearVerdict,
   ParsedWeaponResponse,
+  SkeletonArmyDpsResult,
+  SkeletonArmyInput,
+  SkeletonCatalogEntry,
+  SkeletonDpsRow,
+  SkeletonType,
   SocketableSpec,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
   WeaponComparison,
   WeaponDpsImpact,
+  WeaponKind,
   WeaponStats,
 } from "../types/poe2";
 
@@ -108,6 +116,83 @@ export async function setCompactMode(enabled: boolean): Promise<boolean> {
   return enabled;
 }
 
+export async function setOverlayMode(enabled: boolean): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>("set_overlay_mode_cmd", { enabled });
+  }
+  return enabled;
+}
+
+export async function hideWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("hide_window_cmd");
+  }
+}
+
+export async function getSkeletonCatalog(): Promise<SkeletonCatalogEntry[]> {
+  if (isTauriRuntime()) {
+    return invoke<SkeletonCatalogEntry[]>("get_skeleton_catalog_cmd");
+  }
+  return PREVIEW_SKELETONS.map(({ kind, label, role, element, isSpell, baseSpirit }) => ({
+    kind,
+    label,
+    role,
+    element,
+    isSpell,
+    baseSpirit,
+  }));
+}
+
+export async function calculateSkeletonArmyDps(
+  weapon: WeaponStats,
+  input: SkeletonArmyInput
+): Promise<SkeletonArmyDpsResult> {
+  if (isTauriRuntime()) {
+    return invoke<SkeletonArmyDpsResult>("calculate_skeleton_army_dps_cmd", { weapon, input });
+  }
+  return previewCalcSkeletonArmy(weapon, input);
+}
+
+export async function compareCasterWeapons(
+  current: WeaponStats,
+  candidate: WeaponStats,
+  input: SkeletonArmyInput
+): Promise<CasterWeaponComparison> {
+  if (isTauriRuntime()) {
+    return invoke<CasterWeaponComparison>("compare_caster_weapons_cmd", {
+      current,
+      candidate,
+      input,
+    });
+  }
+  const currentArmy = previewCalcSkeletonArmy(current, input);
+  const candidateArmy = previewCalcSkeletonArmy(candidate, input);
+  const deltaArmyDps = candidateArmy.totalDps - currentArmy.totalDps;
+  const deltaArmyPct = pctDelta(currentArmy.totalDps, candidateArmy.totalDps);
+  const cA = current.caster ?? emptyCasterStats();
+  const cB = candidate.caster ?? emptyCasterStats();
+  const verdict =
+    Math.abs(deltaArmyDps) > 0.5
+      ? deltaArmyPct > 0.5
+        ? "upgrade"
+        : deltaArmyPct < -0.5
+        ? "downgrade"
+        : "sidegrade"
+      : "sidegrade";
+  return {
+    currentArmy,
+    candidateArmy,
+    deltaArmyDps,
+    deltaArmyPct,
+    deltaSpirit: cB.spirit - cA.spirit,
+    deltaMinionLevels: cB.minionSkillLevels - cA.minionSkillLevels,
+    deltaSpellLevels: cB.spellSkillLevels - cA.spellSkillLevels,
+    deltaSpellDamagePct: cB.incSpellDamagePct - cA.incSpellDamagePct,
+    deltaCastSpeedPct: cB.incCastSpeedPct - cA.incCastSpeedPct,
+    verdict,
+  };
+}
+
 export async function buildWeaponTradeUrl(
   stats: WeaponStats,
   league: string,
@@ -167,7 +252,13 @@ export async function getAppSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
     return invoke<AppSettings>("get_app_settings_cmd");
   }
-  return { watchEnabled: false, alwaysOnTop: false, compactMode: false, hotkey: "Alt+D" };
+  return {
+    watchEnabled: false,
+    alwaysOnTop: false,
+    compactMode: false,
+    overlayMode: false,
+    hotkey: "Alt+D",
+  };
 }
 
 export async function onClipboardWeapon(
@@ -286,12 +377,51 @@ export async function evaluateGearSwap(
   return previewEvaluateGearSwap(profile, targetSlot, candidate, simulatedRunes, activeWeapon);
 }
 
+export function emptyCasterStats(): CasterWeaponStats {
+  const z: DamageRange = { min: 0, max: 0 };
+  return {
+    spirit: 0,
+    grantedSkills: [],
+    grantsSkeletalWarrior: false,
+    incSpellDamagePct: 0,
+    incEleDamagePct: 0,
+    incFireDamagePct: 0,
+    incColdDamagePct: 0,
+    incLightningDamagePct: 0,
+    incChaosDamagePct: 0,
+    incCastSpeedPct: 0,
+    incSpellCritChancePct: 0,
+    spellSkillLevels: 0,
+    extraDamagePct: 0,
+    flatMana: 0,
+    minionSkillLevels: 0,
+    minionIncDamagePct: 0,
+    minionIncLifePct: 0,
+    allyIncDamagePct: 0,
+    allyIncAttackSpeedPct: 0,
+    allyIncCastSpeedPct: 0,
+    allyIncCritChancePct: 0,
+    allyCritDamageBonusPct: 0,
+    allyAddedPhys: { ...z },
+    allyAddedFire: { ...z },
+    allyAddedCold: { ...z },
+    allyAddedLightning: { ...z },
+    allyAddedChaos: { ...z },
+    allyExtraFirePct: 0,
+    allyExtraColdPct: 0,
+    allyExtraLightningPct: 0,
+    allyExtraChaosPct: 0,
+  };
+}
+
 export function emptyWeaponStats(): WeaponStats {
   const z: DamageRange = { min: 0, max: 0 };
   return {
     name: "Новое оружие",
     baseType: "Ручной ввод",
     itemClass: "",
+    kind: "martial",
+    caster: emptyCasterStats(),
     rarity: "normal",
     itemLevel: null,
     quality: 0,
@@ -466,6 +596,21 @@ function previewCompareWeapons(currentStats: WeaponStats, candidateStats: Weapon
   };
 }
 
+function previewDetectWeaponKind(itemClass: string): WeaponKind {
+  const lower = itemClass.toLowerCase();
+  if (lower.includes("wand") || lower.includes("жезл")) return "wand";
+  if (lower.includes("sceptre") || lower.includes("скипетр")) return "sceptre";
+  if (
+    (lower.includes("staff") || lower.includes("staves") || lower.includes("посох")) &&
+    !lower.includes("quarterst") &&
+    !lower.includes("боевой посох") &&
+    !lower.includes("боевые посох")
+  ) {
+    return "staff";
+  }
+  return "martial";
+}
+
 function previewParseWeapon(raw: string): WeaponStats {
   const parseRange = (re: RegExp): DamageRange => {
     const m = raw.match(re);
@@ -475,6 +620,9 @@ function previewParseWeapon(raw: string): WeaponStats {
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const rarityLine = lines.find((l) => /^(Rarity|Редкость):/i.test(l));
   const classLine = lines.find((l) => /^(Item Class|Класс предмета):/i.test(l));
+  const itemClass = classLine?.split(":")[1]?.trim() ?? "";
+  const kind = previewDetectWeaponKind(itemClass);
+  const isCaster = kind !== "martial";
   const rarityIdx = lines.findIndex((l) => /^(Rarity|Редкость):/i.test(l));
   const name = rarityIdx >= 0 && lines[rarityIdx + 1] && lines[rarityIdx + 1] !== "--------" ? lines[rarityIdx + 1] : "Предмет";
   const baseType = rarityIdx >= 0 && lines[rarityIdx + 2] && lines[rarityIdx + 2] !== "--------" ? lines[rarityIdx + 2] : name;
@@ -485,6 +633,16 @@ function previewParseWeapon(raw: string): WeaponStats {
   const apsMatch = raw.match(/(?:Attacks per Second|Атак в секунду):\s*([\d.,]+)/i);
   const critMatch = raw.match(/(?:Critical Hit Chance|Critical Strike Chance|Шанс критического удара|Шанс крит\.\s*попадания):\s*([\d.,]+)%/i);
   const sockMatch = raw.match(/(?:Sockets|Гн[ёе]зда):\s*([^\r\n]+)/i);
+  const spiritMatch = raw.match(/(?:Spirit|Дух):\s*\+?(\d+(?:[.,]\d+)?)/i);
+  const caster = emptyCasterStats();
+  if (spiritMatch) caster.spirit = Number(spiritMatch[1].replace(",", "."));
+  for (const l of lines) {
+    const gm = l.match(/^(?:Grants Skill|Дарует умение):\s*(.+)$/i);
+    if (gm) {
+      caster.grantedSkills.push(gm[1].trim());
+      if (/skeletal warrior|скелет-воин/i.test(gm[1])) caster.grantsSkeletalWarrior = true;
+    }
+  }
   const incPhysMatches = [...raw.matchAll(/(\d+)(?:\([\d-]+\))?%\s*(?:increased Physical Damage|увеличение физического урона|повышение физического урона)/gi)];
   const localIncPhysPct = incPhysMatches.reduce((acc, m) => acc + Number(m[1]), 0);
   const incApsMatches = [...raw.matchAll(/(\d+)%\s*(?:increased Attack Speed|повышение скорости атаки)/gi)];
@@ -506,19 +664,63 @@ function previewParseWeapon(raw: string): WeaponStats {
     }
   }
   const aps = apsMatch ? Number(apsMatch[1].replace(",", ".")) : 0;
-  if (aps <= 0) {
+  if (!isCaster && aps <= 0) {
     throw new Error("Предмет распознан, но у него нет урона и скорости атаки (похоже, это не оружие)");
   }
   const mods = raw
     .split("--------")
-    .slice(2)
+    .slice(1)
     .flatMap((s) => s.split(/\r?\n/).map((l) => l.trim()))
     .filter(
       (l) =>
         l &&
         !l.startsWith("{") &&
-        !/^(Item Level|Уровень предмета|Sockets|Гн[ёе]зда|Requires|Требуется|Requirements|Требования|Level:|Уровень:|Str:|Dex:|Int:|Сила:|Ловк|Инт:|Corrupted|Осквернено)/i.test(l)
+        !/^(Item Level|Уровень предмета|Sockets|Гн[ёе]зда|Requires|Требуется|Requirements|Требования|Level:|Уровень:|Str:|Dex:|Int:|Сила:|Ловк|Инт:|Corrupted|Осквернено|Quality|Качество|Spirit|Дух|Grants Skill|Дарует умение|Physical Damage|Физический урон|Fire Damage|Урон от огня|Cold Damage|Урон от холода|Lightning Damage|Урон от молнии|Elemental Damage|Урон от стихий|Chaos Damage|Урон хаосом|Attacks per Second|Атак в секунду|Critical|Шанс крит)/i.test(l)
     );
+  if (isCaster) {
+    for (const rawMod of mods) {
+      const clean = stripRollParens(rawMod.replace(/\s*\([^)]*\)\s*$/g, ""));
+      const lower = clean.toLowerCase();
+      const numM = clean.match(/(\d+(?:[.,]\d+)?)/);
+      if (!numM) continue;
+      const val = Number(numM[1].replace(",", "."));
+      if (lower.includes("level of all minion skills") || lower.includes("к уровню всех умений приспешников")) {
+        caster.minionSkillLevels += Math.round(val);
+      } else if (lower.includes("к уровню всех умений чар") || (lower.includes("level of all") && lower.includes("spell skills"))) {
+        caster.spellSkillLevels += Math.round(val);
+      } else if (lower.includes("allies in your presence") || lower.includes("союзники в вашем присутствии")) {
+        if (lower.includes("additional") || lower.includes("дополнительн")) {
+          const nums = [...clean.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((x) => Number(x[1].replace(",", ".")));
+          if (nums.length >= 2) {
+            const r = { min: nums[0], max: nums[1] };
+            if (lower.includes("fire") || lower.includes("огн")) caster.allyAddedFire = addR(caster.allyAddedFire, r);
+            else if (lower.includes("cold") || lower.includes("холод")) caster.allyAddedCold = addR(caster.allyAddedCold, r);
+            else if (lower.includes("lightning") || lower.includes("молни")) caster.allyAddedLightning = addR(caster.allyAddedLightning, r);
+            else if (lower.includes("chaos") || lower.includes("хаос")) caster.allyAddedChaos = addR(caster.allyAddedChaos, r);
+            else caster.allyAddedPhys = addR(caster.allyAddedPhys, r);
+          }
+        } else if (lower.includes("attack and cast speed") || lower.includes("атаки и сотворения чар")) {
+          caster.allyIncAttackSpeedPct += val;
+          caster.allyIncCastSpeedPct += val;
+        } else if (lower.includes("attack speed") || lower.includes("скорости атаки") || lower.includes("скорость атаки")) {
+          caster.allyIncAttackSpeedPct += val;
+        } else if (lower.includes("cast speed") || lower.includes("скорости сотворения чар") || lower.includes("скорость сотворения чар")) {
+          caster.allyIncCastSpeedPct += val;
+        } else if (lower.includes("damage") || lower.includes("урон")) {
+          caster.allyIncDamagePct += val;
+        }
+      } else if (lower.includes("minion") || lower.includes("приспешник")) {
+        if (lower.includes("damage") || lower.includes("урон")) caster.minionIncDamagePct += val;
+        else if (lower.includes("life") || lower.includes("здоров")) caster.minionIncLifePct += val;
+      } else if (lower.includes("cast speed") || lower.includes("скорости сотворения чар")) {
+        caster.incCastSpeedPct += val;
+      } else if (lower.includes("spell damage") || lower.includes("урона от чар")) {
+        caster.incSpellDamagePct += val;
+      } else if ((lower.includes("to maximum mana") || lower.includes("к максимуму маны")) && !lower.includes("%")) {
+        caster.flatMana += val;
+      }
+    }
+  }
   const detectedRunes: WeaponStats["detectedRunes"] = [];
   for (const l of mods) {
     if (!/\((rune|руна)\)/i.test(l)) continue;
@@ -543,7 +745,9 @@ function previewParseWeapon(raw: string): WeaponStats {
   return {
     name,
     baseType,
-    itemClass: classLine?.split(":")[1]?.trim() ?? "",
+    itemClass,
+    kind,
+    caster,
     rarity,
     itemLevel: ilvlMatch ? Number(ilvlMatch[1]) : null,
     quality: qMatch ? Number(qMatch[1]) : 0,
@@ -597,6 +801,72 @@ const PREVIEW_ARMOR_RUNES: ArmorRuneSpec[] = [
   { id: "mind_armor", label: "Руна разума (+25 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 25 },
   { id: "chaos_core", label: "Ядро души (+7% хаоса)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 7, incDefensePct: 0, flatLife: 0, flatMana: 0 },
 ];
+
+const PREVIEW_SKELETONS: Array<SkeletonCatalogEntry & { baseHit: number; baseSpeed: number; baseCrit: number }> = [
+  { kind: "warrior", label: "Скелет-воин", role: "Ближний бой · танк", element: "phys", isSpell: false, baseSpirit: 25, baseHit: 11, baseSpeed: 1.05, baseCrit: 5 },
+  { kind: "arsonist", label: "Скелет-поджигатель", role: "Огонь · AoE-бомбы", element: "fire", isSpell: false, baseSpirit: 39, baseHit: 24, baseSpeed: 0.92, baseCrit: 5 },
+  { kind: "sniper", label: "Скелет-снайпер", role: "Дальний бой · соло-цель", element: "phys", isSpell: false, baseSpirit: 36, baseHit: 21, baseSpeed: 1.15, baseCrit: 6.5 },
+  { kind: "reaver", label: "Скелет-жнец", role: "Ближний бой · быстрый урон", element: "phys", isSpell: false, baseSpirit: 32, baseHit: 19, baseSpeed: 1.32, baseCrit: 6 },
+  { kind: "brute", label: "Скелет-громила", role: "Тяжёлый удар · оглушение", element: "phys", isSpell: false, baseSpirit: 52, baseHit: 35, baseSpeed: 0.72, baseCrit: 5 },
+  { kind: "frostMage", label: "Скелет-маг холода", role: "Чары · охлаждение и заморозка", element: "cold", isSpell: true, baseSpirit: 38, baseHit: 22, baseSpeed: 1.0, baseCrit: 7 },
+  { kind: "stormMage", label: "Скелет-маг бури", role: "Чары · быстрый шок", element: "lightning", isSpell: true, baseSpirit: 38, baseHit: 23, baseSpeed: 1.08, baseCrit: 7 },
+];
+
+function previewCalcSkeletonArmy(weapon: WeaponStats, input: SkeletonArmyInput): SkeletonArmyDpsResult {
+  const c = weapon.caster ?? emptyCasterStats();
+  const effectiveGemLevel = Math.max(1, input.gemLevel) + c.minionSkillLevels + input.extraMinionLevels;
+  const levelMult = Math.pow(1.14, effectiveGemLevel - 1);
+  const incMult = 1 + (c.minionIncDamagePct + c.allyIncDamagePct + input.extraMinionDamagePct) / 100;
+  let physDps = 0, fireDps = 0, coldDps = 0, lightningDps = 0, chaosDps = 0;
+  let totalMinions = 0, spiritUsed = 0, freeWarriors = 0;
+  const rows: SkeletonDpsRow[] = [];
+
+  for (const p of PREVIEW_SKELETONS) {
+    const count = input.selections.find((s) => s.kind === (p.kind as SkeletonType))?.count ?? 0;
+    const spiritEach = Math.round(p.baseSpirit * Math.max(0.62, 1 - (effectiveGemLevel - 1) * 0.015));
+    let billable = count;
+    if (p.kind === "warrior" && c.grantsSkeletalWarrior) {
+      const free = Math.min(count, 2);
+      freeWarriors += free;
+      billable = Math.max(0, count - free);
+    }
+    const spiritTotal = billable * spiritEach;
+    const baseHit = p.baseHit * levelMult;
+    let ph = p.element === "phys" ? baseHit : 0;
+    let fi = p.element === "fire" ? baseHit : 0;
+    let co = p.element === "cold" ? baseHit : 0;
+    let li = p.element === "lightning" ? baseHit : 0;
+    let ch = 0;
+    if (!p.isSpell) {
+      ph += avg(c.allyAddedPhys); fi += avg(c.allyAddedFire); co += avg(c.allyAddedCold);
+      li += avg(c.allyAddedLightning); ch += avg(c.allyAddedChaos);
+    }
+    const sum = ph + fi + co + li + ch;
+    fi += sum * (c.allyExtraFirePct / 100);
+    co += sum * (c.allyExtraColdPct / 100);
+    li += sum * (c.allyExtraLightningPct / 100);
+    ch += sum * (c.allyExtraChaosPct / 100);
+    const sp = p.baseSpeed * Math.max(0.1, 1 + ((p.isSpell ? c.allyIncCastSpeedPct : c.allyIncAttackSpeedPct) + input.extraMinionSpeedPct) / 100);
+    const crit = Math.min(100, Math.max(0, p.baseCrit * (1 + c.allyIncCritChancePct / 100)));
+    const mult = incMult * sp * (1 + (crit / 100) * (1 + Math.max(0, c.allyCritDamageBonusPct) / 100));
+    const dpsEach = (ph + fi + co + li + ch) * mult;
+    physDps += ph * mult * count;
+    fireDps += fi * mult * count;
+    coldDps += co * mult * count;
+    lightningDps += li * mult * count;
+    chaosDps += ch * mult * count;
+    totalMinions += count;
+    spiritUsed += spiritTotal;
+    rows.push({ kind: p.kind, label: p.label, element: p.element, isSpell: p.isSpell, count, dpsEach, totalDps: dpsEach * count, spiritEach, spiritTotal });
+  }
+  const totalDps = physDps + fireDps + coldDps + lightningDps + chaosDps;
+  const spiritAvailable = input.baseSpirit + input.gearSpirit + c.spirit;
+  return {
+    effectiveGemLevel, totalDps, physDps, fireDps, coldDps, lightningDps, chaosDps,
+    totalMinions, spiritUsed, spiritAvailable, spiritRemaining: spiritAvailable - spiritUsed,
+    overSpirit: spiritUsed > spiritAvailable + 0.05, freeWarriors, rows,
+  };
+}
 
 function previewCountAffixes(raw: string, rarity: WeaponStats["rarity"]): AffixCounts {
   let prefixes = 0;

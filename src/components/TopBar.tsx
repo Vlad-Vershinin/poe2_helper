@@ -1,4 +1,4 @@
-import { ClipboardPaste, Minimize2, Pin, PinOff, Scale, Shield, Swords } from "lucide-react";
+import { ClipboardPaste, Layers, Minimize2, Pin, PinOff, Scale, Shield, Swords, X } from "lucide-react";
 
 export type AppTab = "calculator" | "character" | "compare";
 
@@ -9,6 +9,9 @@ interface TopBarProps {
   onToggleWatch: () => void;
   alwaysOnTop: boolean;
   onToggleAlwaysOnTop: () => void;
+  overlayMode: boolean;
+  onToggleOverlayMode: () => void;
+  onHideWindow: () => void;
   onEnterCompactMode: () => void;
   hotkey: string;
   onReadClipboard: () => void;
@@ -22,14 +25,20 @@ export function TopBar({
   onToggleWatch,
   alwaysOnTop,
   onToggleAlwaysOnTop,
+  overlayMode,
+  onToggleOverlayMode,
+  onHideWindow,
   onEnterCompactMode,
   hotkey,
   onReadClipboard,
   isTauri,
 }: TopBarProps) {
   return (
-    <header className="topbar">
-      <div className="topbar-inner">
+    <header
+      className={`topbar ${overlayMode ? "is-overlay" : ""}`}
+      data-tauri-drag-region={overlayMode ? "" : undefined}
+    >
+      <div className="topbar-inner" data-tauri-drag-region={overlayMode ? "" : undefined}>
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
@@ -103,6 +112,16 @@ export function TopBar({
 
           <button
             type="button"
+            className={`btn btn-sm ${overlayMode ? "btn-active" : ""}`}
+            onClick={onToggleOverlayMode}
+            title={`Режим оверлея без рамки поверх игры (${hotkey} — показать/скрыть, Esc — скрыть). В PoE2 выбери «Оконный на весь экран».`}
+          >
+            <Layers size={12} />
+            Оверлей
+          </button>
+
+          <button
+            type="button"
             className="btn btn-sm"
             onClick={onEnterCompactMode}
             title={`Компактный мини-HUD поверх игры (${hotkey} — скрыть/показать)`}
@@ -119,8 +138,21 @@ export function TopBar({
             aria-label={alwaysOnTop ? "Открепить окно" : "Закрепить поверх окон"}
           >
             {alwaysOnTop ? <Pin size={12} /> : <PinOff size={12} />}
-            Поверх окон
+            Поверх
           </button>
+
+          {overlayMode && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onHideWindow}
+              title="Скрыть оверлей (Esc / Alt+D)"
+              aria-label="Скрыть оверлей"
+              style={{ padding: "3px 6px" }}
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
       </div>
     </header>

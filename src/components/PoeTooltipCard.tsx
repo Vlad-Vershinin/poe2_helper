@@ -130,40 +130,57 @@ export function PoeTooltipCard({
             </div>
           )}
 
-          {renderRangeProp(
-            "Физический урон",
-            stats.physical,
-            shown.physical,
-            stats.localIncPhysPct > 0 || stats.quality > 0 ? "aug" : ""
+          {stats.kind && stats.kind !== "martial" ? (
+            <>
+              {(stats.caster?.spirit ?? 0) > 0 && (
+                <div className="tt-prop tabular">
+                  Дух: <span className="tt-val aug">+{Math.round(stats.caster?.spirit ?? 0)}</span>
+                </div>
+              )}
+              {(stats.caster?.grantedSkills ?? []).map((skill, idx) => (
+                <div key={idx} className="tt-prop">
+                  Дарует умение: <span className="tt-val">{skill}</span>
+                </div>
+              ))}
+            </>
+          ) : (
+            <>
+              {renderRangeProp(
+                "Физический урон",
+                stats.physical,
+                shown.physical,
+                stats.localIncPhysPct > 0 || stats.quality > 0 ? "aug" : ""
+              )}
+              {renderRangeProp("Урон от огня", stats.fire, shown.fire, "fire")}
+              {renderRangeProp("Урон от холода", stats.cold, shown.cold, "cold")}
+              {renderRangeProp("Урон от молнии", stats.lightning, shown.lightning, "light")}
+              {renderRangeProp("Урон от стихий", stats.elementalUntyped, shown.elementalUntyped, "ele")}
+              {renderRangeProp("Урон хаосом", stats.chaos, shown.chaos, "chaos")}
+
+              {!hasAnyDamageRow && <div className="tt-prop">Урон не указан</div>}
+
+              {stats.critChance > 0 && (
+                <div className="tt-prop tabular">
+                  Шанс критического удара:{" "}
+                  <span className="tt-val">{fmtNum(stats.critChance, 2)}%</span>
+                </div>
+              )}
+
+              <div className="tt-prop tabular">
+                Атак в секунду:{" "}
+                {apsChanged && (
+                  <span className="tt-old">{fmtNum(stats.attacksPerSecond, 2)}</span>
+                )}
+                <span
+                  className={`tt-val ${
+                    apsChanged ? "sim" : stats.localIncApsPct > 0 ? "aug" : ""
+                  }`}
+                >
+                  {fmtNum(shown.attacksPerSecond, 2)}
+                </span>
+              </div>
+            </>
           )}
-          {renderRangeProp("Урон от огня", stats.fire, shown.fire, "fire")}
-          {renderRangeProp("Урон от холода", stats.cold, shown.cold, "cold")}
-          {renderRangeProp("Урон от молнии", stats.lightning, shown.lightning, "light")}
-          {renderRangeProp("Урон от стихий", stats.elementalUntyped, shown.elementalUntyped, "ele")}
-          {renderRangeProp("Урон хаосом", stats.chaos, shown.chaos, "chaos")}
-
-          {!hasAnyDamageRow && <div className="tt-prop">Урон не указан</div>}
-
-          {stats.critChance > 0 && (
-            <div className="tt-prop tabular">
-              Шанс критического удара:{" "}
-              <span className="tt-val">{fmtNum(stats.critChance, 2)}%</span>
-            </div>
-          )}
-
-          <div className="tt-prop tabular">
-            Атак в секунду:{" "}
-            {apsChanged && (
-              <span className="tt-old">{fmtNum(stats.attacksPerSecond, 2)}</span>
-            )}
-            <span
-              className={`tt-val ${
-                apsChanged ? "sim" : stats.localIncApsPct > 0 ? "aug" : ""
-              }`}
-            >
-              {fmtNum(shown.attacksPerSecond, 2)}
-            </span>
-          </div>
 
           {visibleSocketCount > 0 && (
             <>

@@ -22,10 +22,48 @@ export interface AffixCounts {
   detected: boolean;
 }
 
+export type WeaponKind = "martial" | "wand" | "sceptre" | "staff";
+
+export interface CasterWeaponStats {
+  spirit: number;
+  grantedSkills: string[];
+  grantsSkeletalWarrior: boolean;
+  incSpellDamagePct: number;
+  incEleDamagePct: number;
+  incFireDamagePct: number;
+  incColdDamagePct: number;
+  incLightningDamagePct: number;
+  incChaosDamagePct: number;
+  incCastSpeedPct: number;
+  incSpellCritChancePct: number;
+  spellSkillLevels: number;
+  extraDamagePct: number;
+  flatMana: number;
+  minionSkillLevels: number;
+  minionIncDamagePct: number;
+  minionIncLifePct: number;
+  allyIncDamagePct: number;
+  allyIncAttackSpeedPct: number;
+  allyIncCastSpeedPct: number;
+  allyIncCritChancePct: number;
+  allyCritDamageBonusPct: number;
+  allyAddedPhys: DamageRange;
+  allyAddedFire: DamageRange;
+  allyAddedCold: DamageRange;
+  allyAddedLightning: DamageRange;
+  allyAddedChaos: DamageRange;
+  allyExtraFirePct: number;
+  allyExtraColdPct: number;
+  allyExtraLightningPct: number;
+  allyExtraChaosPct: number;
+}
+
 export interface WeaponStats {
   name: string;
   baseType: string;
   itemClass: string;
+  kind?: WeaponKind;
+  caster?: CasterWeaponStats;
   rarity: Rarity;
   itemLevel: number | null;
   quality: number;
@@ -153,7 +191,85 @@ export interface AppSettings {
   watchEnabled: boolean;
   alwaysOnTop: boolean;
   compactMode?: boolean;
+  overlayMode?: boolean;
   hotkey?: string;
+}
+
+// ---------- Жезлы / Скипетры / Армия скелетов ----------
+
+export type SkeletonType =
+  | "warrior"
+  | "arsonist"
+  | "sniper"
+  | "reaver"
+  | "brute"
+  | "frostMage"
+  | "stormMage";
+
+export interface SkeletonCatalogEntry {
+  kind: SkeletonType;
+  label: string;
+  role: string;
+  element: string;
+  isSpell: boolean;
+  baseSpirit: number;
+}
+
+export interface SkeletonSelection {
+  kind: SkeletonType;
+  count: number;
+}
+
+export interface SkeletonArmyInput {
+  gemLevel: number;
+  baseSpirit: number;
+  gearSpirit: number;
+  extraMinionDamagePct: number;
+  extraMinionSpeedPct: number;
+  extraMinionLevels: number;
+  selections: SkeletonSelection[];
+}
+
+export interface SkeletonDpsRow {
+  kind: SkeletonType;
+  label: string;
+  element: string;
+  isSpell: boolean;
+  count: number;
+  dpsEach: number;
+  totalDps: number;
+  spiritEach: number;
+  spiritTotal: number;
+}
+
+export interface SkeletonArmyDpsResult {
+  effectiveGemLevel: number;
+  totalDps: number;
+  physDps: number;
+  fireDps: number;
+  coldDps: number;
+  lightningDps: number;
+  chaosDps: number;
+  totalMinions: number;
+  spiritUsed: number;
+  spiritAvailable: number;
+  spiritRemaining: number;
+  overSpirit: boolean;
+  freeWarriors: number;
+  rows: SkeletonDpsRow[];
+}
+
+export interface CasterWeaponComparison {
+  currentArmy: SkeletonArmyDpsResult;
+  candidateArmy: SkeletonArmyDpsResult;
+  deltaArmyDps: number;
+  deltaArmyPct: number;
+  deltaSpirit: number;
+  deltaMinionLevels: number;
+  deltaSpellLevels: number;
+  deltaSpellDamagePct: number;
+  deltaCastSpeedPct: number;
+  verdict: ComparisonVerdict;
 }
 
 export interface WeaponHistoryEntry {

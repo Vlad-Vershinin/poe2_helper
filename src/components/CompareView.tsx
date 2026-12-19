@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeftRight, ClipboardPaste, Sparkles } from "lucide-react";
-import { compareWeapons, simulateUpgrade } from "../lib/api";
+import { compareCasterWeapons, compareWeapons, simulateUpgrade } from "../lib/api";
 import {
   deltaClass,
   fmtDps,
@@ -9,13 +9,20 @@ import {
   fmtSignedPct,
   rarityColor,
 } from "../lib/format";
-import type { SocketableSpec, WeaponComparison, WeaponStats } from "../types/poe2";
+import type {
+  CasterWeaponComparison,
+  SkeletonArmyInput,
+  SocketableSpec,
+  WeaponComparison,
+  WeaponStats,
+} from "../types/poe2";
 
 interface CompareViewProps {
   current: WeaponStats | null;
   candidate: WeaponStats | null;
   activeWeapon: WeaponStats | null;
   runes: SocketableSpec[];
+  skeletonInput: SkeletonArmyInput;
   onSwap: () => void;
   onPasteToSlot: (slot: "current" | "candidate") => void;
   onPasteTextToSlot: (slot: "current" | "candidate", text: string) => void;
@@ -140,6 +147,7 @@ export function CompareView({
   candidate,
   activeWeapon,
   runes,
+  skeletonInput,
   onSwap,
   onPasteToSlot,
   onPasteTextToSlot,
@@ -147,18 +155,38 @@ export function CompareView({
 }: CompareViewProps) {
   const [fairMode, setFairMode] = useState(false);
   const [comparison, setComparison] = useState<WeaponComparison | null>(null);
+  const [casterComparison, setCasterComparison] = useState<CasterWeaponComparison | null>(null);
   const [slotADps, setSlotADps] = useState<number | null>(null);
   const [slotBDps, setSlotBDps] = useState<number | null>(null);
+
+  const isCasterPair =
+    current !== null &&
+    candidate !== null &&
+    Boolean(current.kind && current.kind !== "martial") &&
+    Boolean(candidate.kind && candidate.kind !== "martial");
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       if (!current && !candidate) {
         setComparison(null);
+        setCasterComparison(null);
         setSlotADps(null);
         setSlotBDps(null);
         return;
       }
+
+      if (isCasterPair && current && candidate) {
+        const res = await compareCasterWeapons(current, candidate, skeletonInput);
+        if (!cancelled) {
+          setComparison(null);
+          setCasterComparison(res);
+          setSlotADps(res.currentArmy.totalDps);
+          setSlotBDps(res.candidateArmy.totalDps);
+        }
+        return;
+      }
+      setCasterComparison(null);
 
       const prepare = async (weapon: WeaponStats): Promise<WeaponStats> => {
         if (!fairMode || runes.length === 0) return weapon;
@@ -198,16 +226,99 @@ export function CompareView({
     return () => {
       cancelled = true;
     };
-  }, [current, candidate, fairMode, runes]);
+  }, [current, candidate, fairMode, runes, isCasterPair, skeletonInput]);
 
+  const activeVerdict = casterComparison?.verdict ?? comparison?.verdict;
   const verdictText =
-    comparison?.verdict === "upgrade"
+    activeVerdict === "upgrade"
       ? "Апгрейд"
-      : comparison?.verdict === "downgrade"
+      : activeVerdict === "downgrade"
       ? "Хуже текущего"
       : "Примерно равно";
 
-  const rows = comparison
+  const rows = casterComparison
+    ? [
+        {
+          label: "DPS скелетов",
+          a: casterComparison.currentArmy.totalDps,
+          b: casterComparison.candidateArmy.totalDps,
+          delta: casterComparison.deltaArmyDps,
+          pct: casterComparison.deltaArmyPct,
+          fmt: fmtDps,
+          color: "var(--accent-sim)",
+        },
+        {
+          label: "Дух",
+          a: current?.caster?.spirit ?? 0,
+          b: candidate?.caster?.spirit ?? 0,
+          delta: casterComparison.deltaSpirit,
+          pct:
+            (current?.caster?.spirit ?? 0) > 0
+              ? (casterComparison.deltaSpirit / (current?.caster?.spirit ?? 1)) * 100
+              : casterComparison.deltaSpirit > 0
+              ? 100
+              : 0,
+          fmt: (v: number) => `${Math.round(v)}`,
+          color: "var(--dmg-cold)",
+        },
+        {
+          label: "+Ур. приспешников",
+          a: current?.caster?.minionSkillLevels ?? 0,
+          b: candidate?.caster?.minionSkillLevels ?? 0,
+          delta: casterComparison.deltaMinionLevels,
+          pct:
+            (current?.caster?.minionSkillLevels ?? 0) > 0
+              ? (casterComparison.deltaMinionLevels / (current?.caster?.minionSkillLevels ?? 1)) * 100
+              : casterComparison.deltaMinionLevels > 0
+              ? 100
+              : 0,
+          fmt: (v: number) => `+${Math.round(v)}`,
+          color: "var(--accent-sim)",
+        },
+        {
+          label: "+Ур. чар",
+          a: current?.caster?.spellSkillLevels ?? 0,
+          b: candidate?.caster?.spellSkillLevels ?? 0,
+          delta: casterComparison.deltaSpellLevels,
+          pct:
+            (current?.caster?.spellSkillLevels ?? 0) > 0
+              ? (casterComparison.deltaSpellLevels / (current?.caster?.spellSkillLevels ?? 1)) * 100
+              : casterComparison.deltaSpellLevels > 0
+              ? 100
+              : 0,
+          fmt: (v: number) => `+${Math.round(v)}`,
+          color: "var(--dmg-chaos)",
+        },
+        {
+          label: "Урон чар %",
+          a: current?.caster?.incSpellDamagePct ?? 0,
+          b: candidate?.caster?.incSpellDamagePct ?? 0,
+          delta: casterComparison.deltaSpellDamagePct,
+          pct:
+            (current?.caster?.incSpellDamagePct ?? 0) > 0
+              ? (casterComparison.deltaSpellDamagePct / (current?.caster?.incSpellDamagePct ?? 1)) * 100
+              : casterComparison.deltaSpellDamagePct > 0
+              ? 100
+              : 0,
+          fmt: (v: number) => `${Math.round(v)}%`,
+          color: "var(--dmg-fire)",
+        },
+        {
+          label: "Скор. чар %",
+          a: current?.caster?.incCastSpeedPct ?? 0,
+          b: candidate?.caster?.incCastSpeedPct ?? 0,
+          delta: casterComparison.deltaCastSpeedPct,
+          pct:
+            (current?.caster?.incCastSpeedPct ?? 0) > 0
+              ? (casterComparison.deltaCastSpeedPct / (current?.caster?.incCastSpeedPct ?? 1)) * 100
+              : casterComparison.deltaCastSpeedPct > 0
+              ? 100
+              : 0,
+          fmt: (v: number) => `${Math.round(v)}%`,
+          color: "var(--dmg-lightning)",
+        },
+      ]
+    : comparison
     ? [
         {
           label: "Итого DPS",
@@ -320,29 +431,46 @@ export function CompareView({
         />
       </div>
 
-      {comparison ? (
+      {casterComparison || comparison ? (
         <>
           <section className="verdict-row" aria-label="Результат сравнения">
             <div>
-              <h2 className={`verdict-title tabular ${comparison.verdict}`}>
-                {verdictText}: {fmtSignedPct(comparison.deltaTotalPct)}
+              <h2 className={`verdict-title tabular ${activeVerdict}`}>
+                {verdictText}:{" "}
+                {casterComparison
+                  ? fmtSignedPct(casterComparison.deltaArmyPct)
+                  : fmtSignedPct(comparison!.deltaTotalPct)}
               </h2>
               <div className="text-muted tabular" style={{ fontSize: 12.5, marginTop: 2 }}>
-                Разница B к A: {fmtSignedDps(comparison.deltaTotalDps)} DPS · с критом{" "}
-                {fmtSignedDps(comparison.deltaEffectiveCritDps)} (
-                {fmtSignedPct(comparison.deltaEffectiveCritPct)})
+                {casterComparison ? (
+                  <>
+                    Армия скелетов: {fmtSignedDps(casterComparison.deltaArmyDps)} DPS · Дух{" "}
+                    {casterComparison.deltaSpirit >= 0 ? "+" : ""}
+                    {Math.round(casterComparison.deltaSpirit)} · Ур. приспешников{" "}
+                    {casterComparison.deltaMinionLevels >= 0 ? "+" : ""}
+                    {casterComparison.deltaMinionLevels}
+                  </>
+                ) : (
+                  <>
+                    Разница B к A: {fmtSignedDps(comparison!.deltaTotalDps)} DPS · с критом{" "}
+                    {fmtSignedDps(comparison!.deltaEffectiveCritDps)} (
+                    {fmtSignedPct(comparison!.deltaEffectiveCritPct)})
+                  </>
+                )}
               </div>
             </div>
 
-            <button
-              type="button"
-              className={`btn ${fairMode ? "btn-active" : ""}`}
-              onClick={() => setFairMode((v) => !v)}
-              title="Довести оба оружия до Q20 и заполнить пустые гнёзда идеальными железными рунами"
-            >
-              <Sparkles size={14} />
-              Сравнить при Q20 + 2× Железная
-            </button>
+            {!casterComparison && (
+              <button
+                type="button"
+                className={`btn ${fairMode ? "btn-active" : ""}`}
+                onClick={() => setFairMode((v) => !v)}
+                title="Довести оба оружия до Q20 и заполнить пустые гнёзда идеальными железными рунами"
+              >
+                <Sparkles size={14} />
+                Сравнить при Q20 + 2× Железная
+              </button>
+            )}
           </section>
 
           <section className="compare-table" aria-label="Разбивка метрик A и B">

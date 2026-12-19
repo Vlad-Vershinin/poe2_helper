@@ -39,7 +39,23 @@ export function HistoryStrip({
             >
               {entry.stats.name || entry.stats.baseType}
             </button>
-            <span className="history-chip-dps tabular">{fmtDps(entry.dps.totalDps)}</span>
+            <span className="history-chip-dps tabular">
+              {entry.stats.kind && entry.stats.kind !== "martial"
+                ? [
+                    (entry.stats.caster?.spirit ?? 0) > 0
+                      ? `+${Math.round(entry.stats.caster?.spirit ?? 0)} духа`
+                      : null,
+                    (entry.stats.caster?.minionSkillLevels ?? 0) > 0
+                      ? `+${entry.stats.caster?.minionSkillLevels} присп.`
+                      : null,
+                    (entry.stats.caster?.incSpellDamagePct ?? 0) > 0
+                      ? `+${Math.round(entry.stats.caster?.incSpellDamagePct ?? 0)}% чар`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || (entry.stats.kind === "sceptre" ? "Скипетр" : entry.stats.kind === "wand" ? "Жезл" : "Посох")
+                : fmtDps(entry.dps.totalDps)}
+            </span>
             <button
               type="button"
               className="btn btn-ghost btn-sm"

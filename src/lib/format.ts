@@ -2,9 +2,10 @@ import type { Rarity } from "../types/poe2";
 
 export function fmtDps(value: number): string {
   if (!Number.isFinite(value)) return "0.0";
-  return value >= 1000
-    ? value.toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-    : value.toFixed(1);
+  const fixed = value.toFixed(1);
+  if (Math.abs(value) < 1000) return fixed;
+  const [intPart, fracPart] = fixed.split(".");
+  return `${intPart.replace(/\B(?=(\d{3})+(?!\d))/g, " ")}.${fracPart}`;
 }
 
 export function fmtNum(value: number, decimals = 2): string {

@@ -1605,6 +1605,95 @@ textarea:focus-visible {
   color: #bbf7d0;
 }
 
+.topbar.is-overlay {
+  cursor: move;
+  border-bottom-color: var(--accent-sim-line);
+}
+
+/* ===== Caster / Skeleton Army Forge ===== */
+.spirit-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.spirit-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.skeleton-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.skeleton-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 86px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.skeleton-row:last-child {
+  border-bottom: none;
+}
+
+.skeleton-row.active {
+  background: rgba(240, 202, 114, 0.045);
+}
+
+.skeleton-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.skeleton-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skeleton-role {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skeleton-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skeleton-count {
+  min-width: 20px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.skeleton-dps {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
 /* Error & Toast */
 .error-line {
   font-size: 12px;
