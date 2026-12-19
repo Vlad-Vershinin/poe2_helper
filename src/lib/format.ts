@@ -40,16 +40,22 @@ export function rarityColor(rarity: Rarity): string {
 export function rarityLabel(rarity: Rarity): string {
   switch (rarity) {
     case "normal":
-      return "Normal";
+      return "Обычный";
     case "magic":
-      return "Magic";
+      return "Волшебный";
     case "rare":
-      return "Rare";
+      return "Редкий";
     case "unique":
-      return "Unique";
+      return "Уникальный";
     default:
-      return "Unknown";
+      return "Неизвестно";
   }
+}
+
+export function fmtRange(min: number, max: number): string {
+  const a = Math.round(min);
+  const b = Math.round(max);
+  return `${a}–${b}`;
 }
 
 export function deltaClass(value: number, threshold = 0.05): "up" | "down" | "flat" {

@@ -1,4 +1,3 @@
-import { Clock } from "lucide-react";
 import { fmtDps, rarityColor } from "../lib/format";
 import type { WeaponHistoryEntry } from "../types/poe2";
 
@@ -18,55 +17,49 @@ export function HistoryStrip({
   if (entries.length === 0) return null;
 
   return (
-    <section className="panel" aria-label="История предметов">
-      <div className="panel-header">
-        <h2 className="panel-title">
-          <Clock size={13} />
+    <section
+      className="forge-section"
+      style={{ paddingTop: 14, borderTop: "1px solid var(--line-subtle)" }}
+      aria-label="История сессии"
+    >
+      <div className="section-heading-row">
+        <h2 className="section-heading" style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
           История сессии ({entries.length})
         </h2>
-        <span className="text-muted" style={{ fontSize: 11 }}>
-          Клик по названию открывает в калькуляторе
-        </span>
       </div>
-      <div className="panel-body" style={{ paddingBottom: 10 }}>
-        <div className="history-strip">
-          {entries.map((entry) => (
-            <div key={entry.id} className="history-card">
-              <div
-                className="history-card-title"
-                style={{ color: rarityColor(entry.stats.rarity) }}
-                title={`${entry.stats.name} — ${entry.stats.baseType}`}
-                onClick={() => onLoad(entry)}
-              >
-                {entry.stats.name || entry.stats.baseType}
-              </div>
-              <div className="history-card-meta tabular">
-                <strong style={{ color: "var(--text-primary)" }}>
-                  {fmtDps(entry.dps.totalDps)} DPS
-                </strong>
-                <span>Q{entry.stats.quality}%</span>
-              </div>
-              <div className="history-card-actions">
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ flex: 1, justifyContent: "center" }}
-                  onClick={() => onAssignCurrent(entry)}
-                >
-                  В A
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ flex: 1, justifyContent: "center" }}
-                  onClick={() => onAssignCandidate(entry)}
-                >
-                  В B
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+      <div className="history-row">
+        {entries.map((entry) => (
+          <div key={entry.id} className="history-chip">
+            <button
+              type="button"
+              className="history-chip-name"
+              style={{ color: rarityColor(entry.stats.rarity) }}
+              title={`${entry.stats.name} — ${entry.stats.baseType}`}
+              onClick={() => onLoad(entry)}
+            >
+              {entry.stats.name || entry.stats.baseType}
+            </button>
+            <span className="history-chip-dps tabular">{fmtDps(entry.dps.totalDps)}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "1px 5px", fontSize: 10.5 }}
+              onClick={() => onAssignCurrent(entry)}
+              title="Поместить в слот A"
+            >
+              A
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "1px 5px", fontSize: 10.5 }}
+              onClick={() => onAssignCandidate(entry)}
+              title="Поместить в слот B"
+            >
+              B
+            </button>
+          </div>
+        ))}
       </div>
     </section>
   );

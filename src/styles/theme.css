@@ -1,61 +1,75 @@
-/* Wraeclast Artificer's Workbench — design tokens */
+/* PoE2 DPS Forge — «Тултип из PoE2 + Кузница рядом» tokens */
 :root {
   color-scheme: dark;
 
-  /* Obsidian surfaces */
-  --bg-canvas: #0c0b0a;
-  --bg-surface: #141210;
-  --bg-elevated: #1b1815;
-  --bg-input: #100e0c;
-  --bg-hover: #24201c;
+  /* Neutral obsidian canvas + quiet forge surface */
+  --bg-canvas: #09090b;
+  --bg-forge: #0f1014;
+  --bg-control: #16171d;
+  --bg-control-hover: #1f2129;
+  --bg-input: #0c0d11;
 
-  /* Borders & tarnished gold accents */
-  --border-subtle: rgba(200, 164, 93, 0.16);
-  --border-default: rgba(200, 164, 93, 0.24);
-  --border-strong: rgba(212, 171, 92, 0.5);
-  --gold: #d4ab5c;
-  --gold-bright: #e8c982;
-  --gold-dim: #9c7d41;
-  --gold-glow: rgba(212, 171, 92, 0.14);
+  /* Authentic PoE2 item tooltip surface */
+  --tt-bg: #0b0a09;
+  --tt-header-normal: linear-gradient(180deg, rgba(166, 162, 154, 0.16), rgba(11, 10, 9, 0.92));
+  --tt-header-magic: linear-gradient(180deg, rgba(96, 118, 224, 0.22), rgba(11, 10, 9, 0.92));
+  --tt-header-rare: linear-gradient(180deg, rgba(196, 164, 72, 0.22), rgba(11, 10, 9, 0.92));
+  --tt-header-unique: linear-gradient(180deg, rgba(175, 96, 40, 0.26), rgba(11, 10, 9, 0.92));
+  --tt-header-unknown: linear-gradient(180deg, rgba(140, 136, 128, 0.14), rgba(11, 10, 9, 0.92));
 
-  /* Text hierarchy */
-  --text-primary: #ece6da;
-  --text-secondary: #b6ab9a;
-  --text-muted: #8b8173;
+  /* Crisp 1px structural hairlines */
+  --line-subtle: rgba(255, 255, 255, 0.08);
+  --line-default: rgba(255, 255, 255, 0.13);
+  --line-strong: rgba(255, 255, 255, 0.22);
 
-  /* Damage type tokens */
-  --dmg-phys: #d6d3cd;
-  --dmg-fire: #e86a33;
-  --dmg-cold: #5db7de;
-  --dmg-lightning: #f2cf57;
-  --dmg-ele-untyped: #8ec5a8;
-  --dmg-chaos: #c25ee0;
+  /* Accent (used sparingly for active forge highlights & simulated deltas) */
+  --accent-sim: #f0ca72;
+  --accent-sim-soft: rgba(240, 202, 114, 0.12);
+  --accent-sim-line: rgba(240, 202, 114, 0.36);
 
-  /* Rarity accents */
-  --rarity-normal: #c8c8c8;
-  --rarity-magic: #8b9cff;
-  --rarity-rare: #e8d46b;
-  --rarity-unique: #d47a3a;
+  /* Text hierarchy (WCAG AA+ on #09090b / #0f1014) */
+  --text-primary: #ece9e2;
+  --text-secondary: #a8a49c;
+  --text-muted: #7c7870;
+
+  /* Authentic PoE2 tooltip property colors */
+  --tt-label: #8a867e;
+  --tt-value: #ece8df;
+  --tt-augmented: #8c9cff;
+  --tt-rune: #e8cf8e;
+  --tt-corrupted: #e05252;
+
+  /* Damage type colors */
+  --dmg-phys: #d8d5cf;
+  --dmg-fire: #e06c43;
+  --dmg-cold: #5eaee6;
+  --dmg-lightning: #ebd25c;
+  --dmg-ele-untyped: #8bc4a8;
+  --dmg-chaos: #c76ae0;
+
+  /* Rarity colors */
+  --rarity-normal: #c8c4bc;
+  --rarity-magic: #889aff;
+  --rarity-rare: #f0dc82;
+  --rarity-unique: #d97e3f;
   --rarity-unknown: #a8a29e;
 
-  /* Semantic delta colors */
+  /* Semantic delta */
   --upgrade: #4ade80;
-  --upgrade-bg: rgba(74, 222, 128, 0.12);
+  --upgrade-bg: rgba(74, 222, 128, 0.11);
   --downgrade: #f87171;
-  --downgrade-bg: rgba(248, 113, 113, 0.12);
-  --sidegrade: #c8beae;
-  --sidegrade-bg: rgba(200, 190, 174, 0.1);
-  --corrupted: #e05252;
-  --warning: #eab308;
-  --warning-bg: rgba(234, 179, 8, 0.1);
+  --downgrade-bg: rgba(248, 113, 113, 0.11);
+  --sidegrade: #c4bfb5;
+  --sidegrade-bg: rgba(255, 255, 255, 0.06);
+  --warning: #e8c45e;
 
   /* Typography */
-  --font-sans: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
-  --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+  --font-serif: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", "Consolas", monospace;
 
-  /* Radii & Spacing */
+  /* Radii */
   --radius-sm: 4px;
   --radius-md: 6px;
-  --radius-lg: 8px;
-  --shadow-card: 0 1px 0 rgba(255, 240, 200, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+  --radius-lg: 10px;
 }

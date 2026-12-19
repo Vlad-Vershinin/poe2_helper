@@ -5,7 +5,6 @@ import type {
   DamageRange,
   DpsBreakdown,
   ParsedWeaponResponse,
-  SamplePreset,
   SocketableSpec,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
@@ -50,13 +49,6 @@ export async function compareWeapons(
     return invoke<WeaponComparison>("compare_weapons_cmd", { current, candidate });
   }
   return previewCompareWeapons(current, candidate);
-}
-
-export async function getPresets(): Promise<SamplePreset[]> {
-  if (isTauriRuntime()) {
-    return invoke<SamplePreset[]>("get_presets_cmd");
-  }
-  return PREVIEW_PRESETS;
 }
 
 export async function getRuneCatalog(): Promise<SocketableSpec[]> {
@@ -245,12 +237,12 @@ function previewSimulateUpgrade(stats: WeaponStats, sim: UpgradeSimulationInput)
   const simulated = previewCalculateDps(simStats);
   const notes: string[] = [];
   if (sim.targetQuality !== stats.quality) {
-    notes.push(`Quality изменено: ${stats.quality}% → ${sim.targetQuality}% (множитель ${q0.toFixed(2)}× → ${newQ.toFixed(2)}×).`);
+    notes.push(`Качество изменено: ${stats.quality}% → ${sim.targetQuality}% (множитель ${q0.toFixed(2)}× → ${newQ.toFixed(2)}×).`);
   }
   if (simIncPhys > 0 || Math.abs(sim.extraIncPhysPct) > 1e-9) {
     const effRel = pctDelta(100 + baseIncPhys, 100 + newIncPhys);
     notes.push(
-      `Iron Runes / +% физ. аддитивны к базовым ${baseIncPhys.toFixed(0)}%: итого ${newIncPhys.toFixed(0)}% (прибавка к физ. урону ${effRel >= 0 ? "+" : ""}${effRel.toFixed(1)}%).`
+      `Железные руны / +% физ. аддитивны к базовым ${baseIncPhys.toFixed(0)}%: итого ${newIncPhys.toFixed(0)}% (прибавка к физ. урону ${effRel >= 0 ? "+" : ""}${effRel.toFixed(1)}%).`
     );
   }
   return {
@@ -359,75 +351,14 @@ function previewParseWeapon(raw: string): WeaponStats {
 }
 
 const PREVIEW_RUNES: SocketableSpec[] = [
-  { id: "empty", label: "Пустой сокет", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "lesser_iron", label: "Lesser Iron Rune (+14% Phys)", incPhysPct: 14, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "iron", label: "Iron Rune (+16% Phys)", incPhysPct: 16, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "greater_iron", label: "Greater Iron Rune (+18% Phys)", incPhysPct: 18, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "perfect_iron", label: "Perfect Iron Rune (+20% Phys)", incPhysPct: 20, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "desert", label: "Desert Rune (+7–11 Fire)", incPhysPct: 0, flatPhys: Z, flatFire: { min: 7, max: 11 }, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "glacial", label: "Glacial Rune (+6–10 Cold)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 6, max: 10 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "greater_glacial", label: "Greater Glacial Rune (+9–15 Cold)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 9, max: 15 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
-  { id: "storm", label: "Storm Rune (+1–20 Lightning)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 20 }, flatChaos: Z, incApsPct: 0 },
-  { id: "greater_storm", label: "Greater Storm Rune (+1–30 Lightning)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 30 }, flatChaos: Z, incApsPct: 0 },
-];
-
-const PREVIEW_PRESETS: SamplePreset[] = [
-  {
-    id: "phys_quarterstaff",
-    label: "Rare Quarterstaff (Phys, Q0)",
-    description: "Чистый физ. посох без качества с 2 пустыми сокетами — идеально для симуляции Q20 + 2× Iron Rune.",
-    rawText: `Item Class: Quarterstaves
-Rarity: Rare
-Apocalypse Etcher
-Advanced Gothic Quarterstaff
---------
-Physical Damage: 124-268 (augmented)
-Critical Hit Chance: 11.50%
-Attacks per Second: 1.54 (augmented)
---------
-Requirements:
-Level: 65
-Dex: 84
-Int: 84
---------
-Sockets: S S
---------
-Item Level: 79
---------
-112% increased Physical Damage
-Adds 24 to 42 Physical Damage
-10% increased Attack Speed
-+28 to Dexterity
-+1.5% to Critical Hit Chance`,
-  },
-  {
-    id: "tri_ele_bow",
-    label: "Dualstring Bow (Tri-Ele, Ctrl+Alt+C)",
-    description: "Лук с 3 стихиями и вставленной руной в расширенном формате Ctrl+Alt+C.",
-    rawText: `Item Class: Bows
-Rarity: Rare
-Gale Horizon
-Expert Dualstring Bow
---------
-Quality: +20% (augmented)
-Physical Damage: 58-106 (augmented)
-Fire Damage: 46-78 (augmented)
-Cold Damage: 34-62 (augmented)
-Lightning Damage: 12-118 (augmented)
-Elemental Damage: 46-78 (augmented), 34-62 (augmented), 12-118 (augmented)
-Critical Hit Chance: 5.00%
-Attacks per Second: 1.38 (augmented)
---------
-Sockets: S S
---------
-Item Level: 82
---------
-{ Rune }
-Adds 1 to 30 Lightning Damage (rune)
-{ Prefix Modifier "Incinerating" (Tier: 2) }
-Adds 46(42-51) to 78(71-85) Fire Damage
-Adds 34 to 62 Cold Damage
-Adds 11 to 88 Lightning Damage
-15% increased Attack Speed`,
-  },
+  { id: "empty", label: "Пустое гнездо", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "lesser_iron", label: "Малая железная руна (+14% физ.)", incPhysPct: 14, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "iron", label: "Железная руна (+16% физ.)", incPhysPct: 16, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "greater_iron", label: "Большая железная руна (+18% физ.)", incPhysPct: 18, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "perfect_iron", label: "Идеальная железная руна (+20% физ.)", incPhysPct: 20, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "desert", label: "Руна пустыни (+7–11 огонь)", incPhysPct: 0, flatPhys: Z, flatFire: { min: 7, max: 11 }, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "glacial", label: "Ледниковая руна (+6–10 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 6, max: 10 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "greater_glacial", label: "Большая ледниковая руна (+9–15 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 9, max: 15 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "storm", label: "Грозовая руна (+1–20 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 20 }, flatChaos: Z, incApsPct: 0 },
+  { id: "greater_storm", label: "Большая грозовая руна (+1–30 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 30 }, flatChaos: Z, incApsPct: 0 },
 ];

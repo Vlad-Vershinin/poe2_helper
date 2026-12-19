@@ -12,47 +12,51 @@ import {
 import type { SocketableSpec, WeaponComparison, WeaponStats } from "../types/poe2";
 
 interface CompareViewProps {
-  current: WeaponStats;
-  candidate: WeaponStats;
+  current: WeaponStats | null;
+  candidate: WeaponStats | null;
+  activeWeapon: WeaponStats | null;
   runes: SocketableSpec[];
   onSwap: () => void;
   onPasteToSlot: (slot: "current" | "candidate") => void;
   onPasteTextToSlot: (slot: "current" | "candidate", text: string) => void;
+  onTakeActiveToSlot: (slot: "current" | "candidate") => void;
 }
 
 interface SlotCardProps {
   label: string;
-  stats: WeaponStats;
-  dps: number;
+  stats: WeaponStats | null;
+  dps: number | null;
+  hasActiveWeapon: boolean;
   isSimActive: boolean;
   onClipboard: () => void;
   onTextPaste: (text: string) => void;
+  onTakeActive: () => void;
 }
 
 function SlotCard({
   label,
   stats,
   dps,
+  hasActiveWeapon,
   isSimActive,
   onClipboard,
   onTextPaste,
+  onTakeActive,
 }: SlotCardProps) {
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
   const [draft, setDraft] = useState("");
 
+  const borderColor = stats ? rarityColor(stats.rarity) : undefined;
+
   return (
     <div
-      className="panel"
-      style={{
-        borderTop: `2px solid ${rarityColor(stats.rarity)}`,
-        display: "flex",
-        flexDirection: "column",
-      }}
+      className="compare-slot"
+      style={borderColor ? { borderColor: `color-mix(in srgb, ${borderColor} 40%, transparent)` } : undefined}
     >
-      <div className="panel-header">
-        <h3 className="panel-title">{label}</h3>
+      <div className="compare-slot-head">
+        <h3 className="compare-slot-title">{label}</h3>
         <div className="inline-actions">
-          <button type="button" className="btn btn-primary btn-sm" onClick={onClipboard}>
+          <button type="button" className="btn btn-sm" onClick={onClipboard}>
             <ClipboardPaste size={12} />
             Из буфера
           </button>
@@ -63,64 +67,70 @@ function SlotCard({
           >
             Текст
           </button>
+          {hasActiveWeapon && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onTakeActive}>
+              Из Кузницы
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <div>
-          <div
-            style={{
-              fontSize: 15,
-              fontWeight: 700,
-              color: rarityColor(stats.rarity),
-            }}
-          >
-            {stats.name || "Без названия"}
-          </div>
-          <div className="text-muted" style={{ fontSize: 12 }}>
-            {stats.baseType} · Q{stats.quality}% · Сокетов {stats.sockets}
-            {isSimActive ? " (с учётом Q20 + 2× Iron)" : ""}
-          </div>
-        </div>
-
-        <div className="tabular" style={{ fontSize: 24, fontWeight: 700, color: "var(--text-primary)" }}>
-          {fmtDps(dps)}{" "}
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>DPS</span>
-        </div>
-
-        {pasteBoxOpen && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <textarea
-              className="raw-textarea"
-              style={{ minHeight: 84 }}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Вставь сюда текст предмета из PoE2…"
-            />
-            <div className="inline-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={!draft.trim()}
-                onClick={() => {
-                  onTextPaste(draft);
-                  setDraft("");
-                  setPasteBoxOpen(false);
-                }}
-              >
-                Загрузить
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setPasteBoxOpen(false)}
-              >
-                Отмена
-              </button>
+      {stats ? (
+        <>
+          <div>
+            <div className="compare-item-name" style={{ color: rarityColor(stats.rarity) }}>
+              {stats.name || "Без названия"}
+            </div>
+            <div className="text-muted" style={{ fontSize: 12 }}>
+              {stats.baseType} · Q{stats.quality}% · Гнёзд: {stats.sockets}
+              {isSimActive ? " (при Q20 + 2× Железная)" : ""}
             </div>
           </div>
-        )}
-      </div>
+
+          <div className="tabular" style={{ fontSize: 26, fontWeight: 700, color: "var(--text-primary)" }}>
+            {dps !== null ? fmtDps(dps) : "—"}{" "}
+            <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>DPS</span>
+          </div>
+        </>
+      ) : (
+        <div className="text-muted" style={{ fontSize: 12.5, padding: "10px 0" }}>
+          Слот пуст. Скопируй оружие в PoE2 или нажми «Из буфера».
+        </div>
+      )}
+
+      {pasteBoxOpen && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <textarea
+            className="raw-textarea"
+            style={{ minHeight: 88 }}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Вставь сюда текст предмета из PoE2…"
+            autoFocus
+          />
+          <div className="inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!draft.trim()}
+              onClick={() => {
+                onTextPaste(draft);
+                setDraft("");
+                setPasteBoxOpen(false);
+              }}
+            >
+              Загрузить
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setPasteBoxOpen(false)}
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -128,50 +138,62 @@ function SlotCard({
 export function CompareView({
   current,
   candidate,
+  activeWeapon,
   runes,
   onSwap,
   onPasteToSlot,
   onPasteTextToSlot,
+  onTakeActiveToSlot,
 }: CompareViewProps) {
   const [fairMode, setFairMode] = useState(false);
   const [comparison, setComparison] = useState<WeaponComparison | null>(null);
+  const [slotADps, setSlotADps] = useState<number | null>(null);
+  const [slotBDps, setSlotBDps] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      let left = current;
-      let right = candidate;
-
-      if (fairMode && runes.length > 0) {
-        const iron = runes.find((r) => r.id === "perfect_iron") ?? runes[0];
-        const [simLeft, simRight] = await Promise.all([
-          simulateUpgrade(current, {
-            targetQuality: Math.max(current.quality, 20),
-            replaceExistingRunes: false,
-            sockets:
-              current.detectedRunes.length === 0
-                ? Array.from({ length: Math.max(current.sockets, 2) }, () => iron)
-                : [],
-            extraIncPhysPct: 0,
-            extraIncApsPct: 0,
-          }),
-          simulateUpgrade(candidate, {
-            targetQuality: Math.max(candidate.quality, 20),
-            replaceExistingRunes: false,
-            sockets:
-              candidate.detectedRunes.length === 0
-                ? Array.from({ length: Math.max(candidate.sockets, 2) }, () => iron)
-                : [],
-            extraIncPhysPct: 0,
-            extraIncApsPct: 0,
-          }),
-        ]);
-        left = simLeft.simulatedStats;
-        right = simRight.simulatedStats;
+      if (!current && !candidate) {
+        setComparison(null);
+        setSlotADps(null);
+        setSlotBDps(null);
+        return;
       }
 
-      const res = await compareWeapons(left, right);
-      if (!cancelled) setComparison(res);
+      const prepare = async (weapon: WeaponStats): Promise<WeaponStats> => {
+        if (!fairMode || runes.length === 0) return weapon;
+        const iron = runes.find((r) => r.id === "perfect_iron") ?? runes[0];
+        const sim = await simulateUpgrade(weapon, {
+          targetQuality: Math.max(weapon.quality, 20),
+          replaceExistingRunes: false,
+          sockets:
+            weapon.detectedRunes.length === 0
+              ? Array.from({ length: Math.max(weapon.sockets, 2) }, () => iron)
+              : [],
+          extraIncPhysPct: 0,
+          extraIncApsPct: 0,
+        });
+        return sim.simulatedStats;
+      };
+
+      if (current && candidate) {
+        const [left, right] = await Promise.all([prepare(current), prepare(candidate)]);
+        const res = await compareWeapons(left, right);
+        if (!cancelled) {
+          setComparison(res);
+          setSlotADps(res.current.totalDps);
+          setSlotBDps(res.candidate.totalDps);
+        }
+      } else {
+        const target = current ?? candidate!;
+        const prepared = await prepare(target);
+        const res = await compareWeapons(prepared, prepared);
+        if (!cancelled) {
+          setComparison(null);
+          setSlotADps(current ? res.current.totalDps : null);
+          setSlotBDps(candidate ? res.candidate.totalDps : null);
+        }
+      }
     })();
     return () => {
       cancelled = true;
@@ -188,16 +210,16 @@ export function CompareView({
   const rows = comparison
     ? [
         {
-          label: "Total DPS",
+          label: "Итого DPS",
           a: comparison.current.totalDps,
           b: comparison.candidate.totalDps,
           delta: comparison.deltaTotalDps,
           pct: comparison.deltaTotalPct,
           fmt: fmtDps,
-          color: "var(--gold)",
+          color: "var(--accent-sim)",
         },
         {
-          label: "pDPS (Phys)",
+          label: "Физ. DPS",
           a: comparison.current.physDps,
           b: comparison.candidate.physDps,
           delta: comparison.deltaPhysDps,
@@ -206,7 +228,7 @@ export function CompareView({
           color: "var(--dmg-phys)",
         },
         {
-          label: "eDPS (Ele)",
+          label: "Стих. DPS",
           a: comparison.current.eleDps,
           b: comparison.candidate.eleDps,
           delta: comparison.deltaEleDps,
@@ -215,7 +237,7 @@ export function CompareView({
           color: "var(--dmg-fire)",
         },
         {
-          label: "cDPS (Chaos)",
+          label: "Хаос DPS",
           a: comparison.current.chaosDps,
           b: comparison.candidate.chaosDps,
           delta: comparison.deltaChaosDps,
@@ -230,10 +252,10 @@ export function CompareView({
           delta: comparison.deltaEffectiveCritDps,
           pct: comparison.deltaEffectiveCritPct,
           fmt: fmtDps,
-          color: "var(--gold-bright)",
+          color: "var(--accent-sim)",
         },
         {
-          label: "Avg Hit",
+          label: "Средний удар",
           a: comparison.current.avgHitTotal,
           b: comparison.candidate.avgHitTotal,
           delta: comparison.deltaAvgHit,
@@ -242,7 +264,7 @@ export function CompareView({
           color: "var(--text-secondary)",
         },
         {
-          label: "APS",
+          label: "Атак в секунду",
           a: comparison.current.attacksPerSecond,
           b: comparison.candidate.attacksPerSecond,
           delta: comparison.deltaAps,
@@ -251,7 +273,7 @@ export function CompareView({
           color: "var(--dmg-cold)",
         },
         {
-          label: "Crit %",
+          label: "Шанс крита",
           a: comparison.current.critChance,
           b: comparison.candidate.critChance,
           delta: comparison.deltaCritChance,
@@ -263,21 +285,24 @@ export function CompareView({
     : [];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div className="compare-top-grid">
+    <div className="compare-wrap">
+      <div className="compare-slots">
         <SlotCard
           label="Текущее оружие (A)"
           stats={current}
-          dps={comparison?.current.totalDps ?? 0}
-          isSimActive={fairMode}
+          dps={slotADps}
+          hasActiveWeapon={activeWeapon !== null}
+          isSimActive={fairMode && current !== null}
           onClipboard={() => onPasteToSlot("current")}
           onTextPaste={(t) => onPasteTextToSlot("current", t)}
+          onTakeActive={() => onTakeActiveToSlot("current")}
         />
         <div className="compare-swap-col">
           <button
             type="button"
             className="btn"
             onClick={onSwap}
+            disabled={!current && !candidate}
             title="Поменять текущее и кандидата местами"
           >
             <ArrowLeftRight size={15} />
@@ -286,97 +311,95 @@ export function CompareView({
         <SlotCard
           label="Кандидат (B)"
           stats={candidate}
-          dps={comparison?.candidate.totalDps ?? 0}
-          isSimActive={fairMode}
+          dps={slotBDps}
+          hasActiveWeapon={activeWeapon !== null}
+          isSimActive={fairMode && candidate !== null}
           onClipboard={() => onPasteToSlot("candidate")}
           onTextPaste={(t) => onPasteTextToSlot("candidate", t)}
+          onTakeActive={() => onTakeActiveToSlot("candidate")}
         />
       </div>
 
-      {/* Панель честного сравнения + вердикт */}
-      {comparison && (
-        <section className={`verdict-banner ${comparison.verdict}`}>
-          <div>
-            <div className="dps-eyebrow">Вердикт (B против A)</div>
-            <div className="verdict-title tabular">
-              {verdictText}: {fmtSignedPct(comparison.deltaTotalPct)}
-            </div>
-            <div className="text-muted tabular" style={{ fontSize: 12 }}>
-              Разница: {fmtSignedDps(comparison.deltaTotalDps)} DPS · с критом{" "}
-              {fmtSignedDps(comparison.deltaEffectiveCritDps)} (
-              {fmtSignedPct(comparison.deltaEffectiveCritPct)})
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className={`btn ${fairMode ? "btn-active" : ""}`}
-            onClick={() => setFairMode((v) => !v)}
-            title="Довести оба оружия до минимум Q20 и заполнить пустые сокеты Perfect Iron Rune для честного сравнения"
-          >
-            <Sparkles size={14} />
-            Сравнить при Q20 + 2× Iron
-          </button>
-        </section>
-      )}
-
-      {/* Таблица сравнения с симметричными полосками */}
-      <section className="panel" aria-label="Детальное сравнение">
-        <div className="panel-header">
-          <h3 className="panel-title">Разбивка метрик (A | B)</h3>
-          <span className="text-muted" style={{ fontSize: 11 }}>
-            На этой вкладке авто-перехват Ctrl+C загружает предмет сразу в «Кандидат» (B)
-          </span>
-        </div>
-        <div className="panel-body compare-table">
-          {rows.map((row) => {
-            const max = Math.max(row.a, row.b, 0.0001);
-            const tone = deltaClass(row.delta, 0.01);
-            return (
-              <div key={row.label} className="compare-metric-row">
-                <span className="compare-metric-label">{row.label}</span>
-                <span className="compare-num tabular compare-a">
-                  <span className="compare-ab-tag">A</span>
-                  {row.fmt(row.a)}
-                </span>
-                <div className="compare-bar-track" aria-hidden="true">
-                  <div className="compare-bar-half left">
-                    <div
-                      className="compare-bar-fill"
-                      style={{
-                        width: `${(row.a / max) * 100}%`,
-                        backgroundColor: row.color,
-                        opacity: row.a >= row.b ? 1 : 0.45,
-                      }}
-                    />
-                  </div>
-                  <div className="compare-bar-half">
-                    <div
-                      className="compare-bar-fill"
-                      style={{
-                        width: `${(row.b / max) * 100}%`,
-                        backgroundColor: row.color,
-                        opacity: row.b >= row.a ? 1 : 0.45,
-                      }}
-                    />
-                  </div>
-                </div>
-                <span className="compare-num left tabular compare-b">
-                  <span className="compare-ab-tag">B</span>
-                  {row.fmt(row.b)}
-                </span>
-                <span
-                  className={`compare-delta-cell tabular ${
-                    tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-muted"
-                  }`}
-                >
-                  {fmtSignedPct(row.pct)}
-                </span>
+      {comparison ? (
+        <>
+          <section className="verdict-row" aria-label="Результат сравнения">
+            <div>
+              <h2 className={`verdict-title tabular ${comparison.verdict}`}>
+                {verdictText}: {fmtSignedPct(comparison.deltaTotalPct)}
+              </h2>
+              <div className="text-muted tabular" style={{ fontSize: 12.5, marginTop: 2 }}>
+                Разница B к A: {fmtSignedDps(comparison.deltaTotalDps)} DPS · с критом{" "}
+                {fmtSignedDps(comparison.deltaEffectiveCritDps)} (
+                {fmtSignedPct(comparison.deltaEffectiveCritPct)})
               </div>
-            );
-          })}
+            </div>
+
+            <button
+              type="button"
+              className={`btn ${fairMode ? "btn-active" : ""}`}
+              onClick={() => setFairMode((v) => !v)}
+              title="Довести оба оружия до Q20 и заполнить пустые гнёзда идеальными железными рунами"
+            >
+              <Sparkles size={14} />
+              Сравнить при Q20 + 2× Железная
+            </button>
+          </section>
+
+          <section className="compare-table" aria-label="Разбивка метрик A и B">
+            {rows.map((row) => {
+              const max = Math.max(row.a, row.b, 0.0001);
+              const tone = deltaClass(row.delta, 0.01);
+              return (
+                <div key={row.label} className="compare-metric-row">
+                  <span className="compare-metric-label">{row.label}</span>
+                  <span className="compare-num tabular compare-a">
+                    <span className="compare-ab-tag">A</span>
+                    {row.fmt(row.a)}
+                  </span>
+                  <div className="compare-bar-track" aria-hidden="true">
+                    <div className="compare-bar-half left">
+                      <div
+                        className="compare-bar-fill"
+                        style={{
+                          width: `${(row.a / max) * 100}%`,
+                          backgroundColor: row.color,
+                          opacity: row.a >= row.b ? 1 : 0.4,
+                        }}
+                      />
+                    </div>
+                    <div className="compare-bar-half">
+                      <div
+                        className="compare-bar-fill"
+                        style={{
+                          width: `${(row.b / max) * 100}%`,
+                          backgroundColor: row.color,
+                          opacity: row.b >= row.a ? 1 : 0.4,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <span className="compare-num left tabular compare-b">
+                    <span className="compare-ab-tag">B</span>
+                    {row.fmt(row.b)}
+                  </span>
+                  <span
+                    className={`compare-delta-cell tabular ${
+                      tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-muted"
+                    }`}
+                  >
+                    {fmtSignedPct(row.pct)}
+                  </span>
+                </div>
+              );
+            })}
+          </section>
+        </>
+      ) : (
+        <div className="text-muted" style={{ fontSize: 12.5, textAlign: "center", padding: "18px 0" }}>
+          Загрузи оружие в оба слота, чтобы увидеть сравнение. На этой вкладке авто-перехват Ctrl+C
+          сразу добавляет предмет в «Кандидат» (B).
         </div>
-      </section>
+      )}
     </div>
   );
 }

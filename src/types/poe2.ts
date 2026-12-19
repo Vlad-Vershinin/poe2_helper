@@ -114,13 +114,6 @@ export interface WeaponComparison {
   verdict: ComparisonVerdict;
 }
 
-export interface SamplePreset {
-  id: string;
-  label: string;
-  description: string;
-  rawText: string;
-}
-
 export interface ParsedWeaponResponse {
   stats: WeaponStats;
   dps: DpsBreakdown;

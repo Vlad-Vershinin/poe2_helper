@@ -4,7 +4,6 @@ import {
   calculateDps,
   emptyWeaponStats,
   getAppSettings,
-  getPresets,
   getRuneCatalog,
   isTauriRuntime,
   onClipboardNotice,
@@ -16,15 +15,14 @@ import {
   simulateUpgrade,
 } from "./lib/api";
 import { TopBar, type AppTab } from "./components/TopBar";
-import { DpsSummaryCard } from "./components/DpsSummaryCard";
-import { WeaponInputPanel } from "./components/WeaponInputPanel";
+import { EmptyWorkbench } from "./components/EmptyWorkbench";
+import { PoeTooltipCard } from "./components/PoeTooltipCard";
+import { DpsForgePanel } from "./components/DpsForgePanel";
 import { ManualStatsEditor } from "./components/ManualStatsEditor";
-import { UpgradeSimulator } from "./components/UpgradeSimulator";
 import { HistoryStrip } from "./components/HistoryStrip";
 import { CompareView } from "./components/CompareView";
 import type {
   DpsBreakdown,
-  SamplePreset,
   SocketableSpec,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
@@ -61,7 +59,7 @@ function buildDefaultSimInput(
 ): UpgradeSimulationInput {
   const empty = runes.find((r) => r.id === "empty") ?? {
     id: "empty",
-    label: "Пустой сокет",
+    label: "Пустое гнездо",
     incPhysPct: 0,
     flatPhys: { min: 0, max: 0 },
     flatFire: { min: 0, max: 0 },
@@ -86,7 +84,6 @@ export function App() {
   const tabRef = useRef<AppTab>("calculator");
   tabRef.current = tab;
 
-  const [presets, setPresets] = useState<SamplePreset[]>([]);
   const [runes, setRunes] = useState<SocketableSpec[]>([]);
   const runesRef = useRef<SocketableSpec[]>([]);
   runesRef.current = runes;
@@ -94,18 +91,21 @@ export function App() {
   const [watchEnabled, setWatchEnabled] = useState(isTauri);
   const [alwaysOnTopState, setAlwaysOnTopState] = useState(false);
 
-  const [activeStats, setActiveStats] = useState<WeaponStats>(emptyWeaponStats);
+  const [activeStats, setActiveStats] = useState<WeaponStats | null>(null);
   const [activeDps, setActiveDps] = useState<DpsBreakdown>(EMPTY_DPS);
   const [rawText, setRawText] = useState("");
   const [parseError, setParseError] = useState<string | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
 
   const [simInput, setSimInput] = useState<UpgradeSimulationInput>(() =>
     buildDefaultSimInput(emptyWeaponStats(), [])
   );
   const [simResult, setSimResult] = useState<UpgradeSimulationResult | null>(null);
+  const [focusedSocketIndex, setFocusedSocketIndex] = useState<number | null>(null);
+  const socketRefs = useRef<Array<HTMLSelectElement | null>>([]);
 
-  const [currentSlot, setCurrentSlot] = useState<WeaponStats>(emptyWeaponStats);
-  const [candidateSlot, setCandidateSlot] = useState<WeaponStats>(emptyWeaponStats);
+  const [currentSlot, setCurrentSlot] = useState<WeaponStats | null>(null);
+  const [candidateSlot, setCandidateSlot] = useState<WeaponStats | null>(null);
   const [history, setHistory] = useState<WeaponHistoryEntry[]>([]);
 
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -126,7 +126,12 @@ export function App() {
         (e) => `${e.stats.name}|${e.stats.baseType}|${e.dps.totalDps.toFixed(1)}` !== key
       );
       return [
-        { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, stats, dps, timestamp: Date.now() },
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          stats,
+          dps,
+          timestamp: Date.now(),
+        },
         ...filtered,
       ].slice(0, 8);
     });
@@ -137,6 +142,7 @@ export function App() {
       setActiveStats(stats);
       setActiveDps(dps);
       setParseError(null);
+      setFocusedSocketIndex(null);
       if (nextRaw !== undefined) {
         setRawText(nextRaw);
       } else if (stats.rawText !== null) {
@@ -150,45 +156,28 @@ export function App() {
     [pushHistory]
   );
 
-  // Инициализация приложения: настройки, каталог рун, пресеты и стартовый предмет.
+  // Инициализация: только настройки и каталог рун (без фейковых примеров).
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [settings, runeList, presetList] = await Promise.all([
-        getAppSettings(),
-        getRuneCatalog(),
-        getPresets(),
-      ]);
+      const [settings, runeList] = await Promise.all([getAppSettings(), getRuneCatalog()]);
       if (cancelled) return;
       setWatchEnabled(settings.watchEnabled);
       setAlwaysOnTopState(settings.alwaysOnTop);
       setRunes(runeList);
       runesRef.current = runeList;
-      setPresets(presetList);
-
-      if (presetList.length > 0) {
-        const first = await parseWeapon(presetList[0].rawText);
-        if (cancelled) return;
-        loadWeapon(first.stats, first.dps, presetList[0].rawText, true);
-        setCurrentSlot(first.stats);
-
-        if (presetList.length > 1) {
-          const second = await parseWeapon(presetList[1].rawText);
-          if (cancelled) return;
-          setCandidateSlot(second.stats);
-          pushHistory(second.stats, second.dps);
-        } else {
-          setCandidateSlot(first.stats);
-        }
-      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadWeapon, pushHistory]);
+  }, []);
 
-  // Пересчёт DPS при любом изменении характеристик (включая ручной ввод).
+  // Пересчёт DPS при изменении активного оружия.
   useEffect(() => {
+    if (!activeStats) {
+      setActiveDps(EMPTY_DPS);
+      return;
+    }
     let cancelled = false;
     (async () => {
       const dps = await calculateDps(activeStats);
@@ -199,8 +188,12 @@ export function App() {
     };
   }, [activeStats]);
 
-  // Пересчёт симуляции апгрейда при изменении предмета или параметров симулятора.
+  // Пересчёт симуляции апгрейда.
   useEffect(() => {
+    if (!activeStats) {
+      setSimResult(null);
+      return;
+    }
     let cancelled = false;
     (async () => {
       const res = await simulateUpgrade(activeStats, simInput);
@@ -211,7 +204,7 @@ export function App() {
     };
   }, [activeStats, simInput]);
 
-  // Подписка на события фонового перехватчика буфера обмена из Rust.
+  // Подписка на авто-перехват буфера обмена из Rust.
   useEffect(() => {
     let unlistenWeapon: (() => void) | undefined;
     let unlistenNotice: (() => void) | undefined;
@@ -250,6 +243,7 @@ export function App() {
       try {
         const res = await parseWeapon(text);
         loadWeapon(res.stats, res.dps, text, true);
+        setManualOpen(false);
         showToast(`Распознано: ${res.stats.name}`, "success");
       } catch (err) {
         setParseError(err instanceof Error ? err.message : String(err));
@@ -258,7 +252,7 @@ export function App() {
     [loadWeapon, showToast]
   );
 
-  // Глобальный Ctrl+V вне полей ввода для мгновенной вставки предмета.
+  // Глобальный Ctrl+V вне полей ввода.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -294,8 +288,15 @@ export function App() {
   const handleReadClipboard = async () => {
     try {
       const res = await readClipboardWeapon();
-      loadWeapon(res.stats, res.dps, res.stats.rawText ?? "", true);
-      showToast(`Из буфера: ${res.stats.name}`, "success");
+      if (tabRef.current === "compare") {
+        setCandidateSlot(res.stats);
+        pushHistory(res.stats, res.dps);
+        showToast(`В «Кандидат» (B): ${res.stats.name}`, "success");
+      } else {
+        loadWeapon(res.stats, res.dps, res.stats.rawText ?? "", true);
+        setManualOpen(false);
+        showToast(`Из буфера: ${res.stats.name}`, "success");
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setParseError(msg);
@@ -303,17 +304,40 @@ export function App() {
     }
   };
 
-  const handleClearToManual = () => {
+  const handleStartManual = () => {
     const fresh = emptyWeaponStats();
     setActiveStats(fresh);
     setRawText("");
     setParseError(null);
     setSimInput(buildDefaultSimInput(fresh, runes));
-    showToast("Режим ручного ввода с чистого листа", "info");
+    setManualOpen(true);
+    setTab("calculator");
   };
 
-  const handleSelectPreset = async (preset: SamplePreset) => {
-    await handleParseText(preset.rawText);
+  const handleClear = () => {
+    setActiveStats(null);
+    setActiveDps(EMPTY_DPS);
+    setRawText("");
+    setParseError(null);
+    setManualOpen(false);
+    setSimResult(null);
+    setFocusedSocketIndex(null);
+  };
+
+  const handleSocketClick = (index: number) => {
+    const empty = runes.find((r) => r.id === "empty");
+    if (empty && index >= simInput.sockets.length) {
+      const nextSockets = Array.from(
+        { length: Math.min(index + 1, 4) },
+        (_, i) => simInput.sockets[i] ?? empty
+      );
+      setSimInput({ ...simInput, sockets: nextSockets });
+    }
+    setFocusedSocketIndex(index);
+    setTimeout(() => {
+      const el = socketRefs.current[index];
+      el?.focus();
+    }, 30);
   };
 
   const handleToggleWatch = async () => {
@@ -331,7 +355,7 @@ export function App() {
       const next = !alwaysOnTopState;
       const applied = await setAlwaysOnTop(next);
       setAlwaysOnTopState(applied);
-      showToast(applied ? "Окно закреплено поверх всех окон" : "Окно откреплено", "info");
+      showToast(applied ? "Окно закреплено поверх окон" : "Окно откреплено", "info");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -342,10 +366,10 @@ export function App() {
       const res = await readClipboardWeapon();
       if (slot === "current") {
         setCurrentSlot(res.stats);
-        showToast(`В «Текущее» (A): ${res.stats.name}`, "success");
+        showToast(`В слот A: ${res.stats.name}`, "success");
       } else {
         setCandidateSlot(res.stats);
-        showToast(`В «Кандидат» (B): ${res.stats.name}`, "success");
+        showToast(`В слот B: ${res.stats.name}`, "success");
       }
       pushHistory(res.stats, res.dps);
     } catch (err) {
@@ -358,16 +382,18 @@ export function App() {
       const res = await parseWeapon(text);
       if (slot === "current") {
         setCurrentSlot(res.stats);
-        showToast(`В «Текущее» (A): ${res.stats.name}`, "success");
+        showToast(`В слот A: ${res.stats.name}`, "success");
       } else {
         setCandidateSlot(res.stats);
-        showToast(`В «Кандидат» (B): ${res.stats.name}`, "success");
+        showToast(`В слот B: ${res.stats.name}`, "success");
       }
       pushHistory(res.stats, res.dps);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "error");
     }
   };
+
+  const hasSimDelta = simResult !== null && Math.abs(simResult.deltaTotalDps) > 0.05;
 
   return (
     <div className="app-shell">
@@ -378,80 +404,98 @@ export function App() {
         onToggleWatch={handleToggleWatch}
         alwaysOnTop={alwaysOnTopState}
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
-        presets={presets}
-        onSelectPreset={handleSelectPreset}
+        onReadClipboard={handleReadClipboard}
         isTauri={isTauri}
       />
 
       <main className="app-main">
         {!isTauri && (
-          <div className="preview-banner">
-            <Info size={14} style={{ color: "var(--gold)", flexShrink: 0 }} />
+          <div className="preview-note">
+            <Info size={13} style={{ color: "var(--accent-sim)", flexShrink: 0 }} />
             <span>
-              Режим браузерного предпросмотра — в десктоп-версии Tauri (<code>pnpm tauri dev</code>)
-              работают движок на Rust, авто-перехват Ctrl+C и режим поверх окон.
+              Предпросмотр в браузере. В десктопном окне Tauri (<code>pnpm tauri dev</code>) работают
+              Rust-движок, авто-перехват Ctrl+C и режим поверх окон.
             </span>
           </div>
         )}
 
         {tab === "calculator" ? (
-          <>
-            <DpsSummaryCard dps={activeDps} simulation={simResult} />
+          activeStats ? (
+            <>
+              <div className="diptych">
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <PoeTooltipCard
+                    stats={activeStats}
+                    simulatedStats={simResult?.simulatedStats ?? null}
+                    simulatedSockets={simInput.sockets}
+                    isSimulated={hasSimDelta}
+                    rawText={rawText}
+                    parseError={parseError}
+                    manualOpen={manualOpen}
+                    onToggleManual={() => setManualOpen((v) => !v)}
+                    onRawTextChange={setRawText}
+                    onParseSubmit={handleParseText}
+                    onSocketClick={handleSocketClick}
+                    onAssignCurrent={() => {
+                      setCurrentSlot(activeStats);
+                      showToast(`В слот A: ${activeStats.name}`, "success");
+                    }}
+                    onAssignCandidate={() => {
+                      setCandidateSlot(activeStats);
+                      showToast(`В слот B: ${activeStats.name}`, "success");
+                    }}
+                    onClear={handleClear}
+                  />
+                  {manualOpen && (
+                    <ManualStatsEditor stats={activeStats} onChange={setActiveStats} />
+                  )}
+                </div>
 
-            <div className="calc-grid">
-              <div className="calc-col">
-                <WeaponInputPanel
+                <DpsForgePanel
                   stats={activeStats}
-                  rawText={rawText}
-                  parseError={parseError}
-                  onRawTextChange={setRawText}
-                  onParseSubmit={handleParseText}
-                  onReadClipboard={handleReadClipboard}
-                  onClearToManual={handleClearToManual}
-                  onAssignCurrent={() => {
-                    setCurrentSlot(activeStats);
-                    showToast(`Сохранено в «Текущее» (A): ${activeStats.name}`, "success");
-                  }}
-                  onAssignCandidate={() => {
-                    setCandidateSlot(activeStats);
-                    showToast(`Сохранено в «Кандидат» (B): ${activeStats.name}`, "success");
-                  }}
-                />
-                <ManualStatsEditor stats={activeStats} onChange={setActiveStats} />
-              </div>
-
-              <div className="calc-col">
-                <UpgradeSimulator
-                  stats={activeStats}
+                  dps={activeDps}
                   runes={runes}
                   simInput={simInput}
                   result={simResult}
-                  onChange={setSimInput}
-                  onReset={() => setSimInput(buildDefaultSimInput(activeStats, runes))}
+                  focusedSocketIndex={focusedSocketIndex}
+                  socketRefs={socketRefs}
+                  onSimChange={setSimInput}
+                  onSimReset={() => {
+                    setSimInput(buildDefaultSimInput(activeStats, runes));
+                    setFocusedSocketIndex(null);
+                  }}
                 />
               </div>
-            </div>
 
-            <HistoryStrip
-              entries={history}
-              onLoad={(entry) => {
-                loadWeapon(entry.stats, entry.dps, entry.stats.rawText ?? "", false);
-                showToast(`Загружено: ${entry.stats.name}`, "info");
-              }}
-              onAssignCurrent={(entry) => {
-                setCurrentSlot(entry.stats);
-                showToast(`В «Текущее» (A): ${entry.stats.name}`, "success");
-              }}
-              onAssignCandidate={(entry) => {
-                setCandidateSlot(entry.stats);
-                showToast(`В «Кандидат» (B): ${entry.stats.name}`, "success");
-              }}
+              <HistoryStrip
+                entries={history}
+                onLoad={(entry) => {
+                  loadWeapon(entry.stats, entry.dps, entry.stats.rawText ?? "", false);
+                  showToast(`Загружено: ${entry.stats.name}`, "info");
+                }}
+                onAssignCurrent={(entry) => {
+                  setCurrentSlot(entry.stats);
+                  showToast(`В слот A: ${entry.stats.name}`, "success");
+                }}
+                onAssignCandidate={(entry) => {
+                  setCandidateSlot(entry.stats);
+                  showToast(`В слот B: ${entry.stats.name}`, "success");
+                }}
+              />
+            </>
+          ) : (
+            <EmptyWorkbench
+              parseError={parseError}
+              onReadClipboard={handleReadClipboard}
+              onParseText={handleParseText}
+              onStartManual={handleStartManual}
             />
-          </>
+          )
         ) : (
           <CompareView
             current={currentSlot}
             candidate={candidateSlot}
+            activeWeapon={activeStats}
             runes={runes}
             onSwap={() => {
               const prevA = currentSlot;
@@ -460,6 +504,16 @@ export function App() {
             }}
             onPasteToSlot={handlePasteToSlot}
             onPasteTextToSlot={handlePasteTextToSlot}
+            onTakeActiveToSlot={(slot) => {
+              if (!activeStats) return;
+              if (slot === "current") {
+                setCurrentSlot(activeStats);
+                showToast(`В слот A: ${activeStats.name}`, "success");
+              } else {
+                setCandidateSlot(activeStats);
+                showToast(`В слот B: ${activeStats.name}`, "success");
+              }
+            }}
           />
         )}
       </main>

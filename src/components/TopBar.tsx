@@ -1,6 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Pin, PinOff, Scale, Swords, Sparkles } from "lucide-react";
-import type { SamplePreset } from "../types/poe2";
+import { ClipboardPaste, Pin, PinOff, Scale, Swords } from "lucide-react";
 
 export type AppTab = "calculator" | "compare";
 
@@ -11,8 +9,7 @@ interface TopBarProps {
   onToggleWatch: () => void;
   alwaysOnTop: boolean;
   onToggleAlwaysOnTop: () => void;
-  presets: SamplePreset[];
-  onSelectPreset: (preset: SamplePreset) => void;
+  onReadClipboard: () => void;
   isTauri: boolean;
 }
 
@@ -23,34 +20,29 @@ export function TopBar({
   onToggleWatch,
   alwaysOnTop,
   onToggleAlwaysOnTop,
-  presets,
-  onSelectPreset,
+  onReadClipboard,
   isTauri,
 }: TopBarProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handleClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", handleClick);
-    return () => window.removeEventListener("mousedown", handleClick);
-  }, [menuOpen]);
-
   return (
     <header className="topbar">
       <div className="topbar-inner">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
-            <Swords size={15} strokeWidth={2.2} />
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+              <path
+                d="M12 2L20 12L12 22L4 12L12 2Z"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              />
+              <path
+                d="M12 6.5V17.5M8.5 13H15.5"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
           </div>
-          <span className="brand-title">
-            PoE2 <span className="brand-accent">DPS Forge</span>
-          </span>
+          <span className="brand-title">PoE2 DPS</span>
         </div>
 
         <nav className="nav-tabs" aria-label="Режимы работы">
@@ -59,15 +51,15 @@ export function TopBar({
             className={`nav-tab ${tab === "calculator" ? "active" : ""}`}
             onClick={() => onTabChange("calculator")}
           >
-            <Swords size={14} />
-            Калькулятор
+            <Swords size={13} />
+            Кузница
           </button>
           <button
             type="button"
             className={`nav-tab ${tab === "compare" ? "active" : ""}`}
             onClick={() => onTabChange("compare")}
           >
-            <Scale size={14} />
+            <Scale size={13} />
             Сравнение
           </button>
         </nav>
@@ -75,60 +67,38 @@ export function TopBar({
         <div className="topbar-controls">
           <button
             type="button"
-            className={`btn ${watchEnabled ? "btn-active" : ""}`}
-            onClick={onToggleWatch}
-            title={
-              isTauri
-                ? "Автоматически подхватывать предметы при Ctrl+C в PoE2"
-                : "Авто-перехват работает в десктоп-версии Tauri"
-            }
+            className="btn btn-primary btn-sm"
+            onClick={onReadClipboard}
+            title="Вставить оружие из буфера обмена"
           >
-            <span className={`pulse-dot ${watchEnabled ? "on" : ""}`} />
-            Буфер {watchEnabled ? "вкл" : "выкл"}
+            <ClipboardPaste size={12} />
+            Из буфера
           </button>
 
           <button
             type="button"
-            className={`btn ${alwaysOnTop ? "btn-active" : ""}`}
+            className={`btn btn-sm ${watchEnabled ? "btn-active" : ""}`}
+            onClick={onToggleWatch}
+            title={
+              isTauri
+                ? "Автоматически подхватывать предметы при Ctrl+C в PoE2"
+                : "Авто-перехват работает в десктопной версии Tauri"
+            }
+          >
+            <span className={`pulse-dot ${watchEnabled ? "on" : ""}`} />
+            Авто Ctrl+C
+          </button>
+
+          <button
+            type="button"
+            className={`btn btn-sm ${alwaysOnTop ? "btn-active" : ""}`}
             onClick={onToggleAlwaysOnTop}
             title="Закрепить окно поверх игры и других окон"
             aria-label={alwaysOnTop ? "Открепить окно" : "Закрепить поверх окон"}
           >
-            {alwaysOnTop ? <Pin size={13} /> : <PinOff size={13} />}
+            {alwaysOnTop ? <Pin size={12} /> : <PinOff size={12} />}
             Поверх окон
           </button>
-
-          <div className="preset-menu-wrap" ref={menuRef}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setMenuOpen((o) => !o)}
-              aria-expanded={menuOpen}
-            >
-              <Sparkles size={13} />
-              Примеры
-              <ChevronDown size={13} />
-            </button>
-            {menuOpen && (
-              <div className="preset-dropdown" role="menu">
-                {presets.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="preset-item"
-                    role="menuitem"
-                    onClick={() => {
-                      onSelectPreset(preset);
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <span className="preset-item-title">{preset.label}</span>
-                    <span className="preset-item-desc">{preset.description}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
       </div>
     </header>
