@@ -1069,6 +1069,14 @@ textarea:focus-visible {
   transition: width 220ms ease;
 }
 
+.compare-ab-tag {
+  display: none;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
 .compare-delta-cell {
   text-align: right;
   font-size: 12px;
@@ -1137,11 +1145,29 @@ textarea:focus-visible {
   }
   .compare-metric-row {
     grid-template-columns: 1fr 1fr;
-    gap: 4px 8px;
+    grid-template-areas:
+      "label delta"
+      "a b";
+    gap: 4px 10px;
+    padding: 8px 10px;
+  }
+  .compare-metric-label {
+    grid-area: label;
   }
   .compare-delta-cell {
-    grid-column: 1 / -1;
+    grid-area: delta;
+    text-align: right;
+  }
+  .compare-num.compare-a {
+    grid-area: a;
     text-align: left;
+  }
+  .compare-num.compare-b {
+    grid-area: b;
+    text-align: right;
+  }
+  .compare-ab-tag {
+    display: inline;
   }
 }
 

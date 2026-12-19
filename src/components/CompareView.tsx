@@ -335,7 +335,10 @@ export function CompareView({
             return (
               <div key={row.label} className="compare-metric-row">
                 <span className="compare-metric-label">{row.label}</span>
-                <span className="compare-num tabular">{row.fmt(row.a)}</span>
+                <span className="compare-num tabular compare-a">
+                  <span className="compare-ab-tag">A</span>
+                  {row.fmt(row.a)}
+                </span>
                 <div className="compare-bar-track" aria-hidden="true">
                   <div className="compare-bar-half left">
                     <div
@@ -358,7 +361,10 @@ export function CompareView({
                     />
                   </div>
                 </div>
-                <span className="compare-num left tabular">{row.fmt(row.b)}</span>
+                <span className="compare-num left tabular compare-b">
+                  <span className="compare-ab-tag">B</span>
+                  {row.fmt(row.b)}
+                </span>
                 <span
                   className={`compare-delta-cell tabular ${
                     tone === "up" ? "text-up" : tone === "down" ? "text-down" : "text-muted"
