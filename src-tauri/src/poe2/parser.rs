@@ -1,0 +1,734 @@
+use super::models::{DamageRange, DetectedRune, ParseError, Rarity, WeaponStats};
+
+const SECTION_DIVIDER: &str = "--------";
+
+/// Быстрая проверка, похож ли текст из буфера обмена на скопированный предмет PoE2.
+/// Работает по заимствованному срезу `&str` — никаких аллокаций памяти.
+pub fn is_poe2_item_text(text: &str) -> bool {
+    let cleaned = text.trim_start_matches('\u{feff}');
+    if !cleaned.contains(SECTION_DIVIDER) {
+        return false;
+    }
+    cleaned.lines().any(|line| {
+        let l = line.trim();
+        l.starts_with("Rarity:")
+            || l.starts_with("Редкость:")
+            || l.starts_with("Item Class:")
+            || l.starts_with("Класс предмета:")
+    })
+}
+
+/// Основная функция парсинга текста предмета из буфера обмена PoE2 (EN и RU локали).
+pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
+    let normalized = raw.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    if normalized.trim().is_empty() {
+        return Err(ParseError::InvalidFormat("пустой текст".into()));
+    }
+    if !is_poe2_item_text(&normalized) {
+        return Err(ParseError::NotPoeItem);
+    }
+
+    // Разбиваем текст на секции по разделителю `--------` с помощью итератора.
+    let sections: Vec<Vec<&str>> = normalized
+        .split(SECTION_DIVIDER)
+        .map(|block| {
+            block
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<&str>>()
+        })
+        .filter(|lines| !lines.is_empty())
+        .collect();
+
+    if sections.is_empty() {
+        return Err(ParseError::InvalidFormat("нет непустых секций".into()));
+    }
+
+    let mut stats = WeaponStats {
+        raw_text: Some(normalized.clone()),
+        ..WeaponStats::default()
+    };
+
+    // 1. Заголовок (первая секция): Item Class, Rarity, Name / Base Type.
+    parse_header(sections[0].as_slice(), &mut stats);
+
+    // 2. Остальные секции: свойства, требования, сокеты, флаги, моды.
+    let mut has_typed_elemental = false;
+    let mut elemental_summary_ranges: Vec<DamageRange> = Vec::new();
+    let mut phys_was_augmented = false;
+    let mut in_socket_section_just_passed = false;
+
+    for section in &sections[1..] {
+        // Пропускаем секцию требований (`Requirements:` / `Требования:`) —
+        // там нет урона, только Level/Str/Dex/Int.
+        if let Some(first) = section.first() {
+            if first.starts_with("Requirements:") || first.starts_with("Требования:") {
+                in_socket_section_just_passed = false;
+                continue;
+            }
+        }
+
+        let mut section_had_sockets = false;
+        let mut section_had_property = false;
+
+        for &line in section {
+            // Строки продвинутого описания (Ctrl+Alt+C) вроде `{ Prefix Modifier ... }`
+            if line.starts_with('{') && line.ends_with('}') {
+                continue;
+            }
+            // Подсказки-напоминания в скобках
+            if line.starts_with('(') && line.ends_with(')') {
+                continue;
+            }
+
+            if line == "Corrupted" || line == "Осквернено" {
+                stats.corrupted = true;
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Item Level:", "Уровень предмета:"]) {
+                if let Some(ilvl) = extract_first_u32(val) {
+                    stats.item_level = Some(ilvl);
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Sockets:", "Гнёзда:", "Гнезда:"]) {
+                stats.sockets = count_sockets(val);
+                section_had_sockets = true;
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Quality:", "Качество:"]) {
+                if let Some(q) = extract_first_u32(val) {
+                    stats.quality = q;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Physical Damage:", "Физический урон:"]) {
+                if let Some(range) = parse_damage_range(val) {
+                    stats.physical = range;
+                    if val.contains("(augmented)") || val.contains("(усилен") || val.contains("(увеличен") {
+                        phys_was_augmented = true;
+                    }
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Fire Damage:", "Урон от огня:"]) {
+                if let Some(range) = parse_damage_range(val) {
+                    stats.fire = range;
+                    has_typed_elemental = true;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Cold Damage:", "Урон от холода:"]) {
+                if let Some(range) = parse_damage_range(val) {
+                    stats.cold = range;
+                    has_typed_elemental = true;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Lightning Damage:", "Урон от молнии:"]) {
+                if let Some(range) = parse_damage_range(val) {
+                    stats.lightning = range;
+                    has_typed_elemental = true;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Chaos Damage:", "Урон хаосом:"]) {
+                if let Some(range) = parse_damage_range(val) {
+                    stats.chaos = range;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Elemental Damage:", "Урон от стихий:"]) {
+                elemental_summary_ranges.extend(parse_elemental_summary_line(val, &mut stats, &mut has_typed_elemental));
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(line, &["Attacks per Second:", "Атак в секунду:"]) {
+                if let Some(aps) = extract_first_f64(val) {
+                    stats.attacks_per_second = aps;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            if let Some(val) = strip_any_prefix(
+                line,
+                &[
+                    "Critical Hit Chance:",
+                    "Critical Strike Chance:",
+                    "Шанс критического удара:",
+                ],
+            ) {
+                if let Some(crit) = extract_first_f64(val) {
+                    stats.crit_chance = crit;
+                }
+                section_had_property = true;
+                continue;
+            }
+
+            // Пропускаем прочие известные строки свойств оружия вроде дальности/уровня заряда
+            if line.starts_with("Weapon Range:")
+                || line.starts_with("Дальность оружия:")
+                || line.starts_with("Spirit:")
+                || line.starts_with("Дух:")
+                || line.starts_with("Reload Time:")
+                || line.starts_with("Время перезарядки:")
+                || line.starts_with("Unidentified")
+                || line.starts_with("Неопознано")
+            {
+                continue;
+            }
+
+            // Всё остальное — потенциальные моды или эффекты вставленных рун.
+            if !section_had_property {
+                let is_rune = line.contains("(rune)")
+                    || line.contains("(руна)")
+                    || line.contains("(enchant)")
+                    || in_socket_section_just_passed && section.iter().all(|l| l.contains("(rune)") || l.contains("(руна)"));
+                let clean_mod = strip_trailing_tags(line);
+                if clean_mod.is_empty() {
+                    continue;
+                }
+
+                stats.mods.push(line.to_string());
+
+                if is_rune {
+                    if let Some(rune) = parse_rune_line(clean_mod) {
+                        stats.local_inc_phys_pct += rune.inc_phys_pct;
+                        stats.local_inc_phys_from_runes_pct += rune.inc_phys_pct;
+                        stats.detected_runes.push(rune);
+                        continue;
+                    }
+                }
+
+                // Локальные % increased Physical Damage (игнорируем глобальные формулировки)
+                if let Some(pct) = parse_local_inc_phys_pct(clean_mod) {
+                    stats.local_inc_phys_pct += pct;
+                    continue;
+                }
+
+                // Локальные % increased Attack Speed
+                if let Some(pct) = parse_local_inc_aps_pct(clean_mod) {
+                    stats.local_inc_aps_pct += pct;
+                }
+            }
+        }
+
+        in_socket_section_just_passed = section_had_sockets;
+    }
+
+    // Если отдельных строк Fire/Cold/Lightning не было, используем суммарные диапазоны
+    // из `Elemental Damage:` — без двойного счёта!
+    if !has_typed_elemental && !elemental_summary_ranges.is_empty() {
+        let combined = elemental_summary_ranges
+            .iter()
+            .fold(DamageRange::zero(), |acc, r| acc.add(r));
+        stats.elemental_untyped = combined;
+    }
+
+    // Валидация: оружие обязано иметь APS > 0 и хотя бы один ненулевой диапазон урона.
+    let has_any_damage = !stats.physical.is_zero()
+        || !stats.fire.is_zero()
+        || !stats.cold.is_zero()
+        || !stats.lightning.is_zero()
+        || !stats.elemental_untyped.is_zero()
+        || !stats.chaos.is_zero();
+
+    if stats.attacks_per_second <= 0.0 || !has_any_damage {
+        return Err(ParseError::NotAWeapon);
+    }
+
+    // Подсказка для симулятора, если физический урон был увеличен,
+    // но локальный % мод не распознался (например, урезанный текст с сайта).
+    if !stats.physical.is_zero()
+        && phys_was_augmented
+        && stats.local_inc_phys_pct <= f64::EPSILON
+        && stats.quality == 0
+    {
+        stats.warnings.push(
+            "Физический урон помечен (augmented), но локальный % increased Physical Damage не найден в модах. Если в оружии есть % физ. урона, укажи его вручную перед симуляцией Iron Rune."
+                .to_string(),
+        );
+    }
+
+    Ok(stats)
+}
+
+fn parse_header(lines: &[&str], stats: &mut WeaponStats) {
+    let mut title_lines: Vec<&str> = Vec::new();
+
+    for &line in lines {
+        if let Some(val) = strip_any_prefix(line, &["Item Class:", "Класс предмета:"]) {
+            stats.item_class = val.trim().to_string();
+        } else if let Some(val) = strip_any_prefix(line, &["Rarity:", "Редкость:"]) {
+            stats.rarity = parse_rarity(val.trim());
+        } else {
+            title_lines.push(line);
+        }
+    }
+
+    match title_lines.as_slice() {
+        [single] => {
+            stats.name = (*single).to_string();
+            stats.base_type = (*single).to_string();
+        }
+        [name, base, ..] => {
+            stats.name = (*name).to_string();
+            stats.base_type = (*base).to_string();
+        }
+        [] => {}
+    }
+}
+
+fn parse_rarity(value: &str) -> Rarity {
+    match value.to_lowercase().as_str() {
+        "normal" | "обычный" | "обычная" | "обычное" => Rarity::Normal,
+        "magic" | "волшебный" | "волшебная" | "волшебное" => Rarity::Magic,
+        "rare" | "редкий" | "редкая" | "редкое" => Rarity::Rare,
+        "unique" | "уникальный" | "уникальная" | "уникальное" => Rarity::Unique,
+        _ => Rarity::Unknown,
+    }
+}
+
+/// Проверяет список возможных префиксов и возвращает хвост строки после совпадения.
+fn strip_any_prefix<'a>(line: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    for prefix in prefixes {
+        if let Some(rest) = line.strip_prefix(prefix) {
+            return Some(rest.trim());
+        }
+    }
+    None
+}
+
+fn strip_trailing_tags(line: &str) -> &str {
+    let mut s = line.trim();
+    loop {
+        if s.ends_with(')') {
+            if let Some(idx) = s.rfind(" (") {
+                s = s[..idx].trim();
+                continue;
+            }
+        }
+        break;
+    }
+    s
+}
+
+fn extract_first_u32(s: &str) -> Option<u32> {
+    let digits: String = s
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u32>().ok()
+}
+
+fn extract_first_f64(s: &str) -> Option<f64> {
+    let normalized = s.replace(',', ".");
+    let mut num = String::new();
+    let mut started = false;
+    let mut has_dot = false;
+
+    for ch in normalized.chars() {
+        if ch.is_ascii_digit() {
+            started = true;
+            num.push(ch);
+        } else if ch == '.' && started && !has_dot {
+            has_dot = true;
+            num.push('.');
+        } else if started {
+            break;
+        }
+    }
+
+    if num.is_empty() {
+        None
+    } else {
+        num.parse::<f64>().ok()
+    }
+}
+
+fn parse_damage_range(s: &str) -> Option<DamageRange> {
+    // Поддерживаем обычный дефис `-`, en-dash `–` и em-dash `—`
+    let cleaned = s.replace(['–', '—'], "-");
+    let mut nums: Vec<f64> = Vec::new();
+    let mut buf = String::new();
+
+    for ch in cleaned.chars() {
+        if ch.is_ascii_digit() || ch == '.' {
+            buf.push(ch);
+        } else if !buf.is_empty() {
+            if let Ok(v) = buf.parse::<f64>() {
+                nums.push(v);
+                if nums.len() == 2 {
+                    break;
+                }
+            }
+            buf.clear();
+        }
+    }
+    if nums.len() < 2 && !buf.is_empty() {
+        if let Ok(v) = buf.parse::<f64>() {
+            nums.push(v);
+        }
+    }
+
+    match nums.as_slice() {
+        [min, max] => Some(DamageRange::new(*min, *max)),
+        [single] => Some(DamageRange::new(*single, *single)),
+        _ => None,
+    }
+}
+
+/// Разбирает строку `Elemental Damage: 24-48 (augmented), 12-30 (cold)`.
+/// Если указаны явные теги `(fire)` / `(cold)` / `(lightning)`, раскладывает сразу
+/// по нужным стихиям; иначе возвращает безымянные диапазоны для fallback.
+fn parse_elemental_summary_line(
+    value: &str,
+    stats: &mut WeaponStats,
+    has_typed_elemental: &mut bool,
+) -> Vec<DamageRange> {
+    let mut untyped = Vec::new();
+    for part in value.split(',') {
+        let p = part.trim();
+        let Some(range) = parse_damage_range(p) else {
+            continue;
+        };
+        let lower = p.to_lowercase();
+        if lower.contains("(fire)") || lower.contains("(огонь)") {
+            if stats.fire.is_zero() {
+                stats.fire = range;
+            }
+            *has_typed_elemental = true;
+        } else if lower.contains("(cold)") || lower.contains("(холод)") {
+            if stats.cold.is_zero() {
+                stats.cold = range;
+            }
+            *has_typed_elemental = true;
+        } else if lower.contains("(lightning)") || lower.contains("(молния)") {
+            if stats.lightning.is_zero() {
+                stats.lightning = range;
+            }
+            *has_typed_elemental = true;
+        } else {
+            untyped.push(range);
+        }
+    }
+    untyped
+}
+
+fn count_sockets(value: &str) -> u32 {
+    // В PoE2 сокеты обычно выглядят как `Sockets: S S` (или `S S S`).
+    let count = value
+        .split_whitespace()
+        .flat_map(|token| token.split('-'))
+        .filter(|part| {
+            let p = part.trim();
+            !p.is_empty() && matches!(p, "S" | "R" | "G" | "B" | "W" | "A" | "O" | "○")
+        })
+        .count() as u32;
+    count
+}
+
+fn parse_local_inc_phys_pct(clean_mod: &str) -> Option<f64> {
+    let lower = clean_mod.to_lowercase();
+
+    // Отсеиваем глобальные формулировки, которые не меняют локальный урон оружия.
+    let global_markers = [
+        "with attacks",
+        "при атаках",
+        "to enemies",
+        "по врагам",
+        "if you",
+        "если вы",
+        "recently",
+        "недавно",
+        "per ",
+    ];
+    if global_markers.iter().any(|m| lower.contains(m)) {
+        return None;
+    }
+
+    let is_en = lower.contains("% increased physical damage");
+    let is_ru = lower.contains("% повышение физического урона")
+        || lower.contains("% увеличение физического урона")
+        || lower.contains("% увеличенный физический урон");
+
+    if is_en || is_ru {
+        extract_first_f64(clean_mod)
+    } else {
+        None
+    }
+}
+
+fn parse_local_inc_aps_pct(clean_mod: &str) -> Option<f64> {
+    let lower = clean_mod.to_lowercase();
+    let global_markers = ["if you", "если вы", "recently", "недавно", "per ", "with this"];
+    if global_markers.iter().any(|m| lower.contains(m)) {
+        return None;
+    }
+
+    let is_en = lower.contains("% increased attack speed");
+    let is_ru = lower.contains("% повышение скорости атаки")
+        || lower.contains("% увеличение скорости атаки");
+
+    if is_en || is_ru {
+        extract_first_f64(clean_mod)
+    } else {
+        None
+    }
+}
+
+fn parse_rune_line(clean_mod: &str) -> Option<DetectedRune> {
+    let lower = clean_mod.to_lowercase();
+    let mut rune = DetectedRune {
+        description: clean_mod.to_string(),
+        ..DetectedRune::default()
+    };
+
+    if let Some(pct) = parse_local_inc_phys_pct(clean_mod) {
+        rune.inc_phys_pct = pct;
+        return Some(rune);
+    }
+
+    if lower.starts_with("adds ") || lower.starts_with("добавляет ") {
+        if let Some(range) = parse_flat_damage_mod(clean_mod) {
+            if lower.contains("fire damage") || lower.contains("урона от огня") {
+                rune.fire = range;
+                return Some(rune);
+            }
+            if lower.contains("cold damage") || lower.contains("урона от холода") {
+                rune.cold = range;
+                return Some(rune);
+            }
+            if lower.contains("lightning damage") || lower.contains("урона от молнии") {
+                rune.lightning = range;
+                return Some(rune);
+            }
+            if lower.contains("chaos damage") || lower.contains("урона хаосом") {
+                rune.chaos = range;
+                return Some(rune);
+            }
+        }
+    }
+
+    Some(rune)
+}
+
+fn parse_flat_damage_mod(text: &str) -> Option<DamageRange> {
+    let mut nums: Vec<f64> = Vec::new();
+    let mut buf = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || ch == '.' {
+            buf.push(ch);
+        } else if !buf.is_empty() {
+            if let Ok(v) = buf.parse::<f64>() {
+                nums.push(v);
+                if nums.len() == 2 {
+                    break;
+                }
+            }
+            buf.clear();
+        }
+    }
+    if nums.len() < 2 && !buf.is_empty() {
+        if let Ok(v) = buf.parse::<f64>() {
+            nums.push(v);
+        }
+    }
+    match nums.as_slice() {
+        [min, max] => Some(DamageRange::new(*min, *max)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_english_rare_phys_weapon() {
+        let sample = "\
+Item Class: Quarterstaves
+Rarity: Rare
+Storm Spire
+Gothic Quarterstaff
+--------
+Quality: +20% (augmented)
+Physical Damage: 120-240 (augmented)
+Critical Hit Chance: 10.00%
+Attacks per Second: 1.40
+--------
+Requirements:
+Level: 65
+Dex: 84
+Int: 84
+--------
+Sockets: S S
+--------
+Item Level: 78
+--------
+100% increased Physical Damage
+Adds 15 to 25 Physical Damage
+12% increased Attack Speed
+";
+
+        let stats = parse_poe2_weapon(sample).expect("should parse valid weapon");
+        assert_eq!(stats.rarity, Rarity::Rare);
+        assert_eq!(stats.name, "Storm Spire");
+        assert_eq!(stats.base_type, "Gothic Quarterstaff");
+        assert_eq!(stats.item_class, "Quarterstaves");
+        assert_eq!(stats.quality, 20);
+        assert_eq!(stats.sockets, 2);
+        assert_eq!(stats.item_level, Some(78));
+        assert_eq!(stats.physical, DamageRange::new(120.0, 240.0));
+        assert!((stats.attacks_per_second - 1.40).abs() < 1e-6);
+        assert!((stats.crit_chance - 10.0).abs() < 1e-6);
+        assert!((stats.local_inc_phys_pct - 100.0).abs() < 1e-6);
+        assert!((stats.local_inc_aps_pct - 12.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn avoids_double_counting_elemental_summary_line() {
+        let sample = "\
+Item Class: Bows
+Rarity: Rare
+Gale Song
+Dualstring Bow
+--------
+Physical Damage: 40-80
+Fire Damage: 20-40 (augmented)
+Cold Damage: 10-30 (augmented)
+Elemental Damage: 20-40 (augmented), 10-30 (augmented)
+Critical Hit Chance: 6.50%
+Attacks per Second: 1.25
+--------
+Sockets: S S
+--------
+20% increased Physical Damage (rune)
+";
+
+        let stats = parse_poe2_weapon(sample).expect("should parse bow");
+        assert_eq!(stats.fire, DamageRange::new(20.0, 40.0));
+        assert_eq!(stats.cold, DamageRange::new(10.0, 30.0));
+        assert!(stats.elemental_untyped.is_zero());
+        assert!((stats.local_inc_phys_from_runes_pct - 20.0).abs() < 1e-6);
+        assert_eq!(stats.detected_runes.len(), 1);
+    }
+
+    #[test]
+    fn parses_ctrl_alt_c_advanced_format_and_rune_flats() {
+        let sample = "\
+Item Class: Bows
+Rarity: Rare
+Doom Fletcher
+Expert Dualstring Bow
+--------
+Physical Damage: 50-100 (augmented)
+Lightning Damage: 1-30 (augmented)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.20
+--------
+Sockets: S
+--------
+{ Rune }
+Adds 1 to 30 Lightning Damage (rune)
+--------
+{ Prefix Modifier \"Tyrannical\" (Tier: 2) — Damage, Physical }
+150(140-159)% increased Physical Damage
+";
+
+        let stats = parse_poe2_weapon(sample).expect("should parse advanced item text");
+        assert_eq!(stats.lightning, DamageRange::new(1.0, 30.0));
+        assert!((stats.local_inc_phys_pct - 150.0).abs() < 1e-6);
+        assert_eq!(stats.detected_runes.len(), 1);
+        assert_eq!(stats.detected_runes[0].lightning, DamageRange::new(1.0, 30.0));
+    }
+
+    #[test]
+    fn parses_russian_client_weapon() {
+        let sample = "\
+Класс предмета: Одноручные булавы
+Редкость: Редкий
+Сокрушитель Грома
+Тяжёлая булава
+--------
+Качество: +15% (augmented)
+Физический урон: 60-110 (augmented)
+Урон от огня: 15-30 (augmented)
+Шанс критического удара: 5.00%
+Атак в секунду: 1.30
+--------
+Гнёзда: S S
+--------
+Уровень предмета: 62
+--------
+80% увеличение физического урона
+10% повышение скорости атаки
+";
+
+        let stats = parse_poe2_weapon(sample).expect("should parse RU weapon");
+        assert_eq!(stats.rarity, Rarity::Rare);
+        assert_eq!(stats.name, "Сокрушитель Грома");
+        assert_eq!(stats.quality, 15);
+        assert_eq!(stats.sockets, 2);
+        assert_eq!(stats.physical, DamageRange::new(60.0, 110.0));
+        assert_eq!(stats.fire, DamageRange::new(15.0, 30.0));
+        assert!((stats.local_inc_phys_pct - 80.0).abs() < 1e-6);
+        assert!((stats.local_inc_aps_pct - 10.0).abs() < 1e-6);
+        assert!((stats.attacks_per_second - 1.30).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rejects_non_weapon_items() {
+        let ring = "\
+Item Class: Rings
+Rarity: Rare
+Sol Band
+Ruby Ring
+--------
+Item Level: 75
+--------
++30 to Maximum Life
++25% to Fire Resistance
+";
+        assert_eq!(parse_poe2_weapon(ring), Err(ParseError::NotAWeapon));
+        assert_eq!(parse_poe2_weapon("just random text"), Err(ParseError::NotPoeItem));
+    }
+
+    #[test]
+    fn uses_untyped_elemental_summary_when_no_individual_lines() {
+        let sample = "\
+Item Class: Spears
+Rarity: Rare
+Viper Point
+Winged Spear
+--------
+Physical Damage: 20-40
+Elemental Damage: 10-20 (augmented), 15-25 (augmented)
+Attacks per Second: 1.50
+";
+        let stats = parse_poe2_weapon(sample).expect("should parse spear");
+        assert_eq!(stats.elemental_untyped, DamageRange::new(25.0, 45.0));
+    }
+}
