@@ -1,6 +1,7 @@
 import { ArrowRight, RotateCcw } from "lucide-react";
 import { deltaClass, fmtDps, fmtNum, fmtSignedDps, fmtSignedPct } from "../lib/format";
 import type {
+  CombinedDpsResult,
   DpsBreakdown,
   SocketableSpec,
   UpgradeSimulationInput,
@@ -11,6 +12,9 @@ import type {
 interface DpsForgePanelProps {
   stats: WeaponStats;
   dps: DpsBreakdown;
+  combinedDps: CombinedDpsResult | null;
+  includeGearInDps: boolean;
+  onToggleIncludeGear: () => void;
   runes: SocketableSpec[];
   simInput: UpgradeSimulationInput;
   result: UpgradeSimulationResult | null;
@@ -23,6 +27,9 @@ interface DpsForgePanelProps {
 export function DpsForgePanel({
   stats,
   dps,
+  combinedDps,
+  includeGearInDps,
+  onToggleIncludeGear,
   runes,
   simInput,
   result,
@@ -32,7 +39,11 @@ export function DpsForgePanel({
   onSimReset,
 }: DpsForgePanelProps) {
   const hasSimDelta = result !== null && Math.abs(result.deltaTotalDps) > 0.05;
-  const shown = hasSimDelta && result ? result.simulated : dps;
+  const hasGearBonus =
+    combinedDps !== null &&
+    (combinedDps.sources.length > 0 || combinedDps.projSkillLevels > 0);
+  const showGearDps = includeGearInDps && hasGearBonus && combinedDps !== null && !hasSimDelta;
+  const shown = showGearDps && combinedDps ? combinedDps.combined : hasSimDelta && result ? result.simulated : dps;
   const total = Math.max(shown.totalDps, 0.0001);
 
   const segments = [
@@ -111,7 +122,29 @@ export function DpsForgePanel({
                 </span>
               </>
             )}
+            {showGearDps && combinedDps && Math.abs(combinedDps.deltaDps) > 0.05 && (
+              <>
+                <ArrowRight size={20} style={{ color: "var(--text-muted)" }} aria-hidden="true" />
+                <span className="dps-sim-value tabular">{fmtDps(combinedDps.combined.totalDps)}</span>
+                <span className="delta-pill tabular up">
+                  {fmtSignedDps(combinedDps.deltaDps)} ({fmtSignedPct(combinedDps.deltaPct)})
+                </span>
+              </>
+            )}
           </div>
+
+          {hasGearBonus && combinedDps && (
+            <button
+              type="button"
+              className={`btn btn-sm ${includeGearInDps ? "btn-active" : ""}`}
+              aria-pressed={includeGearInDps}
+              onClick={onToggleIncludeGear}
+              title={`Источники: ${combinedDps.sources.join(", ")}`}
+            >
+              + Экипировка ({combinedDps.sources.join(", ")})
+              {combinedDps.projSkillLevels > 0 ? ` · +${combinedDps.projSkillLevels} ур. снар.` : ""}
+            </button>
+          )}
         </div>
 
         <div className="comp-wrap">

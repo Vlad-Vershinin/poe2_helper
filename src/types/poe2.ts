@@ -14,6 +14,14 @@ export interface DetectedRune {
   chaos: DamageRange;
 }
 
+export interface AffixCounts {
+  prefixes: number;
+  suffixes: number;
+  maxPrefixes: number;
+  maxSuffixes: number;
+  detected: boolean;
+}
+
 export interface WeaponStats {
   name: string;
   baseType: string;
@@ -35,6 +43,7 @@ export interface WeaponStats {
   localIncPhysFromRunesPct: number;
   localIncApsPct: number;
   detectedRunes: DetectedRune[];
+  affixes?: AffixCounts;
   mods: string[];
   warnings: string[];
   rawText: string | null;
@@ -119,9 +128,32 @@ export interface ParsedWeaponResponse {
   dps: DpsBreakdown;
 }
 
+export interface ArmorRuneSpec {
+  id: string;
+  label: string;
+  fireRes: number;
+  coldRes: number;
+  lightningRes: number;
+  chaosRes: number;
+  incDefensePct: number;
+  flatLife: number;
+  flatMana: number;
+}
+
+export interface CombinedDpsResult {
+  base: DpsBreakdown;
+  combined: DpsBreakdown;
+  deltaDps: number;
+  deltaPct: number;
+  projSkillLevels: number;
+  sources: string[];
+}
+
 export interface AppSettings {
   watchEnabled: boolean;
   alwaysOnTop: boolean;
+  compactMode?: boolean;
+  hotkey?: string;
 }
 
 export interface WeaponHistoryEntry {
@@ -179,6 +211,16 @@ export interface GearItem {
   dexterity: number;
   intelligence: number;
   rarityFind: number;
+  affixes?: AffixCounts;
+  addedPhys?: DamageRange;
+  addedFire?: DamageRange;
+  addedCold?: DamageRange;
+  addedLightning?: DamageRange;
+  addedChaos?: DamageRange;
+  incAttackSpeedPct?: number;
+  incCritChancePct?: number;
+  critDamageBonusPct?: number;
+  projSkillLevels?: number;
   mods: string[];
   rawText: string | null;
 }
@@ -195,6 +237,8 @@ export interface CharacterConfig {
   baseStr: number;
   baseDex: number;
   baseInt: number;
+  tradeLeague?: string;
+  tradeRuSite?: boolean;
 }
 
 export interface CharacterProfile {
@@ -258,12 +302,22 @@ export interface GearDeltaSummary {
   rarityFind: number;
 }
 
+export interface WeaponDpsImpact {
+  beforeDps: number;
+  afterDps: number;
+  deltaDps: number;
+  deltaPct: number;
+  deltaProjLevels: number;
+}
+
 export interface GearSwapEvaluation {
   slot: GearSlot;
   before: CharacterTotals;
   after: CharacterTotals;
   delta: GearDeltaSummary;
   alerts: GapAlert[];
+  rebalanceHints?: string[];
+  weaponDpsImpact?: WeaponDpsImpact | null;
   verdict: GearVerdict;
   verdictSummary: string;
 }

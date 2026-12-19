@@ -1,9 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AffixCounts,
   AppSettings,
+  ArmorRuneSpec,
   CharacterProfile,
   CharacterTotals,
+  CombinedDpsResult,
   DamageRange,
   DpsBreakdown,
   GapAlert,
@@ -16,6 +19,7 @@ import type {
   UpgradeSimulationInput,
   UpgradeSimulationResult,
   WeaponComparison,
+  WeaponDpsImpact,
   WeaponStats,
 } from "../types/poe2";
 
@@ -65,6 +69,23 @@ export async function getRuneCatalog(): Promise<SocketableSpec[]> {
   return PREVIEW_RUNES;
 }
 
+export async function getArmorRuneCatalog(): Promise<ArmorRuneSpec[]> {
+  if (isTauriRuntime()) {
+    return invoke<ArmorRuneSpec[]>("get_armor_rune_catalog_cmd");
+  }
+  return PREVIEW_ARMOR_RUNES;
+}
+
+export async function calculateDpsWithGear(
+  weapon: WeaponStats,
+  profile: CharacterProfile
+): Promise<CombinedDpsResult> {
+  if (isTauriRuntime()) {
+    return invoke<CombinedDpsResult>("calculate_dps_with_gear_cmd", { weapon, profile });
+  }
+  return previewCalculateDpsWithGear(weapon, profile);
+}
+
 export async function readClipboardWeapon(): Promise<ParsedWeaponResponse> {
   if (isTauriRuntime()) {
     return invoke<ParsedWeaponResponse>("read_clipboard_weapon_cmd");
@@ -80,6 +101,61 @@ export async function setAlwaysOnTop(enabled: boolean): Promise<boolean> {
   return enabled;
 }
 
+export async function setCompactMode(enabled: boolean): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>("set_compact_mode_cmd", { enabled });
+  }
+  return enabled;
+}
+
+export async function buildWeaponTradeUrl(
+  stats: WeaponStats,
+  league: string,
+  ruSite: boolean
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("build_weapon_trade_url_cmd", { stats, league, ruSite });
+  }
+  const host = ruSite ? "https://ru.pathofexile.com" : "https://www.pathofexile.com";
+  const dps = previewCalculateDps(stats);
+  const q = JSON.stringify({
+    query: {
+      status: { option: "online" },
+      filters: {
+        equipment_filters: {
+          filters: dps.totalDps >= 20 ? { dps: { min: Math.floor(dps.totalDps * 0.85) } } : {},
+        },
+      },
+    },
+    sort: { price: "asc" },
+  });
+  return `${host}/trade2/search/poe2/${encodeURIComponent(league || "Standard")}?q=${encodeURIComponent(q)}`;
+}
+
+export async function buildGearTradeUrl(
+  item: GearItem,
+  league: string,
+  ruSite: boolean
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("build_gear_trade_url_cmd", { item, league, ruSite });
+  }
+  const host = ruSite ? "https://ru.pathofexile.com" : "https://www.pathofexile.com";
+  const q = JSON.stringify({
+    query: { status: { option: "online" }, filters: {} },
+    sort: { price: "asc" },
+  });
+  return `${host}/trade2/search/poe2/${encodeURIComponent(league || "Standard")}?q=${encodeURIComponent(q)}`;
+}
+
+export async function openTradeUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_trade_url_cmd", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export async function setClipboardWatch(enabled: boolean): Promise<boolean> {
   if (isTauriRuntime()) {
     return invoke<boolean>("set_clipboard_watch_cmd", { enabled });
@@ -91,7 +167,7 @@ export async function getAppSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
     return invoke<AppSettings>("get_app_settings_cmd");
   }
-  return { watchEnabled: false, alwaysOnTop: false };
+  return { watchEnabled: false, alwaysOnTop: false, compactMode: false, hotkey: "Alt+D" };
 }
 
 export async function onClipboardWeapon(
@@ -150,6 +226,8 @@ export function defaultCharacterProfile(): CharacterProfile {
       baseStr: 0,
       baseDex: 0,
       baseInt: 0,
+      tradeLeague: "Standard",
+      tradeRuSite: true,
     },
     slots: {},
   };
@@ -192,16 +270,20 @@ export async function calculateCharacterTotals(profile: CharacterProfile): Promi
 export async function evaluateGearSwap(
   profile: CharacterProfile,
   targetSlot: GearSlot,
-  candidate: GearItem
+  candidate: GearItem,
+  simulatedRunes: ArmorRuneSpec[] = [],
+  activeWeapon: WeaponStats | null = null
 ): Promise<GearSwapEvaluation> {
   if (isTauriRuntime()) {
     return invoke<GearSwapEvaluation>("evaluate_gear_swap_cmd", {
       profile,
       targetSlot,
       candidate,
+      simulatedRunes,
+      activeWeapon,
     });
   }
-  return previewEvaluateGearSwap(profile, targetSlot, candidate);
+  return previewEvaluateGearSwap(profile, targetSlot, candidate, simulatedRunes, activeWeapon);
 }
 
 export function emptyWeaponStats(): WeaponStats {
@@ -479,6 +561,7 @@ function previewParseWeapon(raw: string): WeaponStats {
     localIncPhysFromRunesPct: detectedRunes.reduce((a, r) => a + r.incPhysPct, 0),
     localIncApsPct,
     detectedRunes,
+    affixes: previewCountAffixes(raw, rarity),
     mods,
     warnings: [],
     rawText: raw,
@@ -497,6 +580,87 @@ const PREVIEW_RUNES: SocketableSpec[] = [
   { id: "storm", label: "Руна шторма (+1–20 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 20 }, flatChaos: Z, incApsPct: 0 },
   { id: "greater_storm", label: "Большая руна шторма (+1–30 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 30 }, flatChaos: Z, incApsPct: 0 },
 ];
+
+const PREVIEW_ARMOR_RUNES: ArmorRuneSpec[] = [
+  { id: "empty", label: "Пустое гнездо", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "desert_armor", label: "Руна пустыни (+14% огня)", fireRes: 14, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "glacial_armor", label: "Ледниковая руна (+14% холода)", fireRes: 0, coldRes: 14, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "storm_armor", label: "Руна шторма (+14% молнии)", fireRes: 0, coldRes: 0, lightningRes: 14, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "iron_armor", label: "Железная руна (+20% защиты)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 20, flatLife: 0, flatMana: 0 },
+  { id: "body_armor", label: "Руна тела (+25 ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 25, flatMana: 0 },
+  { id: "mind_armor", label: "Руна разума (+25 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 25 },
+  { id: "chaos_core", label: "Ядро души (+7% хаоса)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 7, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+];
+
+function previewCountAffixes(raw: string, rarity: WeaponStats["rarity"]): AffixCounts {
+  let prefixes = 0;
+  let suffixes = 0;
+  let detected = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const l = line.trim().toLowerCase();
+    if (!l.startsWith("{") || !l.endsWith("}")) continue;
+    if (l.includes("implicit") || l.includes("rune") || l.includes("руна") || l.includes("enchant")) continue;
+    if (l.includes("prefix modifier") || l.includes("префикс") || l.startsWith("{ prefix")) {
+      prefixes++; detected = true;
+    } else if (l.includes("suffix modifier") || l.includes("суффикс") || l.startsWith("{ suffix")) {
+      suffixes++; detected = true;
+    }
+  }
+  const max = rarity === "rare" ? 3 : rarity === "magic" ? 1 : 0;
+  return { prefixes, suffixes, maxPrefixes: max, maxSuffixes: max, detected };
+}
+
+function previewCalculateDpsWithGear(weapon: WeaponStats, profile: CharacterProfile): CombinedDpsResult {
+  const base = previewCalculateDps(weapon);
+  let aPhys = { ...Z }, aFire = { ...Z }, aCold = { ...Z }, aLight = { ...Z }, aChaos = { ...Z };
+  let incAps = 0, incCrit = 0, critDmg = 0, proj = 0;
+  const sources: string[] = [];
+  const slotLabels: Record<GearSlot, string> = {
+    helmet: "Шлем", bodyArmour: "Доспех", gloves: "Перчатки", boots: "Ботинки",
+    belt: "Пояс", amulet: "Амулет", ring1: "Кольцо 1", ring2: "Кольцо 2", offhand: "Щит / Фокус",
+  };
+  for (const [slot, item] of Object.entries(profile.slots)) {
+    if (!item) continue;
+    const has = (item.addedPhys?.max ?? 0) > 0 || (item.addedFire?.max ?? 0) > 0 || (item.addedCold?.max ?? 0) > 0 ||
+      (item.addedLightning?.max ?? 0) > 0 || (item.addedChaos?.max ?? 0) > 0 ||
+      (item.incAttackSpeedPct ?? 0) > 0 || (item.incCritChancePct ?? 0) > 0 || (item.critDamageBonusPct ?? 0) > 0 || (item.projSkillLevels ?? 0) > 0;
+    if (!has) continue;
+    aPhys = addR(aPhys, item.addedPhys ?? Z);
+    aFire = addR(aFire, item.addedFire ?? Z);
+    aCold = addR(aCold, item.addedCold ?? Z);
+    aLight = addR(aLight, item.addedLightning ?? Z);
+    aChaos = addR(aChaos, item.addedChaos ?? Z);
+    incAps += item.incAttackSpeedPct ?? 0;
+    incCrit += item.incCritChancePct ?? 0;
+    critDmg += item.critDamageBonusPct ?? 0;
+    proj += item.projSkillLevels ?? 0;
+    sources.push(slotLabels[slot as GearSlot] ?? slot);
+  }
+  const aps = Math.max(0, weapon.attacksPerSecond * (1 + incAps / 100));
+  const avgP = avg(addR(weapon.physical, aPhys));
+  const avgF = avg(addR(weapon.fire, aFire));
+  const avgC = avg(addR(weapon.cold, aCold));
+  const avgL = avg(addR(weapon.lightning, aLight));
+  const avgE = avgF + avgC + avgL + avg(weapon.elementalUntyped);
+  const avgCh = avg(addR(weapon.chaos, aChaos));
+  const avgT = avgP + avgE + avgCh;
+  const totalDps = avgT * aps;
+  const critChance = Math.min(100, Math.max(0, weapon.critChance * (1 + incCrit / 100)));
+  const combined: DpsBreakdown = {
+    physDps: avgP * aps, fireDps: avgF * aps, coldDps: avgC * aps, lightningDps: avgL * aps,
+    elementalUntypedDps: avg(weapon.elementalUntyped) * aps, eleDps: avgE * aps, chaosDps: avgCh * aps,
+    totalDps, avgHitPhys: avgP, avgHitEle: avgE, avgHitChaos: avgCh, avgHitTotal: avgT,
+    attacksPerSecond: aps, critChance,
+    effectiveCritDps100: totalDps * (1 + (critChance / 100) * (1 + critDmg / 100)),
+  };
+  return {
+    base, combined,
+    deltaDps: combined.totalDps - base.totalDps,
+    deltaPct: pctDelta(base.totalDps, combined.totalDps),
+    projSkillLevels: proj,
+    sources,
+  };
+}
 
 function stripRollParens(s: string): string {
   return s.replace(/(\d)\([\d–—.,\s-]+\)/g, "$1");
@@ -537,6 +701,8 @@ function previewParseGear(raw: string): GearItem {
 
   let life = 0, mana = 0, spirit = 0, fireRes = 0, coldRes = 0, lightningRes = 0, chaosRes = 0;
   let movementSpeed = 0, strength = 0, dexterity = 0, intelligence = 0, rarityFind = 0;
+  let addedPhys = { ...Z }, addedFire = { ...Z }, addedCold = { ...Z }, addedLightning = { ...Z }, addedChaos = { ...Z };
+  let incAttackSpeedPct = 0, incCritChancePct = 0, critDamageBonusPct = 0, projSkillLevels = 0;
   let runeLines = 0;
   const mods: string[] = [];
 
@@ -577,6 +743,20 @@ function previewParseGear(raw: string): GearItem {
       if (lower.includes("strength") || lower.includes("к силе")) strength += val;
       if (lower.includes("dexterity") || lower.includes("к ловкости")) dexterity += val;
       if (lower.includes("intelligence") || lower.includes("к интеллекту")) intelligence += val;
+      if (lower.startsWith("adds ") || lower.startsWith("добавляет ")) {
+        const nums = [...clean.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((x) => Number(x[1].replace(",", ".")));
+        if (nums.length >= 2) {
+          const r = { min: nums[0], max: nums[1] };
+          if (lower.includes("physical") || lower.includes("физич")) addedPhys = addR(addedPhys, r);
+          else if (lower.includes("fire") || lower.includes("огн")) addedFire = addR(addedFire, r);
+          else if (lower.includes("cold") || lower.includes("холод")) addedCold = addR(addedCold, r);
+          else if (lower.includes("lightning") || lower.includes("молни")) addedLightning = addR(addedLightning, r);
+          else if (lower.includes("chaos") || lower.includes("хаос")) addedChaos = addR(addedChaos, r);
+        }
+      } else if (lower.includes("% increased attack speed") || lower.includes("скорости атаки")) incAttackSpeedPct += val;
+      else if (lower.includes("critical hit chance") || lower.includes("шанса крит")) incCritChancePct += val;
+      else if (lower.includes("critical damage bonus") || lower.includes("бонусу крит")) critDamageBonusPct += val;
+      else if (lower.includes("level of all projectile skills") || lower.includes("уровню всех умений снарядов")) projSkillLevels += Math.round(val);
     }
   }
 
@@ -599,6 +779,9 @@ function previewParseGear(raw: string): GearItem {
     life, mana, spirit: spirit + numOf(/(?:Spirit|Дух):\s*(\d+)/i),
     fireRes, coldRes, lightningRes, chaosRes,
     movementSpeed, strength, dexterity, intelligence, rarityFind,
+    affixes: previewCountAffixes(raw, rarity),
+    addedPhys, addedFire, addedCold, addedLightning, addedChaos,
+    incAttackSpeedPct, incCritChancePct, critDamageBonusPct, projSkillLevels,
     mods,
     rawText: raw,
   };
@@ -639,12 +822,41 @@ function previewCalculateTotals(profile: CharacterProfile): CharacterTotals {
   return t;
 }
 
-function previewEvaluateGearSwap(profile: CharacterProfile, targetSlot: GearSlot, candidate: GearItem): GearSwapEvaluation {
+function previewEvaluateGearSwap(
+  profile: CharacterProfile,
+  targetSlot: GearSlot,
+  candidate: GearItem,
+  simulatedRunes: ArmorRuneSpec[] = [],
+  activeWeapon: WeaponStats | null = null
+): GearSwapEvaluation {
+  const effective = { ...candidate };
+  let incDef = 0;
+  let usedRunes = 0;
+  for (const r of simulatedRunes) {
+    if (r.id === "empty") continue;
+    usedRunes++;
+    effective.fireRes += r.fireRes;
+    effective.coldRes += r.coldRes;
+    effective.lightningRes += r.lightningRes;
+    effective.chaosRes += r.chaosRes;
+    effective.life += r.flatLife;
+    effective.mana += r.flatMana;
+    incDef += r.incDefensePct;
+  }
+  if (incDef > 0) {
+    const m = 1 + incDef / 100;
+    effective.armour *= m;
+    effective.evasion *= m;
+    effective.energyShield *= m;
+  }
+  effective.emptySockets = Math.max(0, effective.emptySockets - usedRunes);
+
   const before = previewCalculateTotals(profile);
-  const after = previewCalculateTotals({
+  const afterProfile = {
     ...profile,
-    slots: { ...profile.slots, [targetSlot]: candidate },
-  });
+    slots: { ...profile.slots, [targetSlot]: effective },
+  };
+  const after = previewCalculateTotals(afterProfile);
   const delta = {
     armour: after.armour - before.armour,
     evasion: after.evasion - before.evasion,
@@ -676,8 +888,8 @@ function previewEvaluateGearSwap(profile: CharacterProfile, targetSlot: GearSlot
         severity: "critical",
         title: `Просадка сопротивления: ${label}`,
         detail: `${Math.round(Math.min(bVal, cap))}% → ${Math.round(Math.min(aVal, cap))}% (до капа ${Math.round(cap)}% не хватает ${Math.round(aGap)}%).`,
-        hint: candidate.emptySockets > 0
-          ? `В предмете есть пустые гнёзда (${candidate.emptySockets} шт.) — можно закрыть: ${rune}.`
+        hint: effective.emptySockets > 0
+          ? `В предмете есть пустые гнёзда (${effective.emptySockets} шт.) — можно закрыть: ${rune}.`
           : `Можно компенсировать в другом слоте: ${rune}.`,
       });
     } else if (bGap > 0.05 && aGap <= 0.05) {
@@ -691,12 +903,44 @@ function previewEvaluateGearSwap(profile: CharacterProfile, targetSlot: GearSlot
   }
   if (delta.life >= 30) alerts.push({ severity: "positive", title: "Прибавка к здоровью", detail: `+${Math.round(delta.life)} к максимуму здоровья с экипировки.`, hint: null });
   if (delta.life <= -25) alerts.push({ severity: "warning", title: "Просадка по здоровью", detail: `${Math.round(delta.life)} к максимуму здоровья с экипировки.`, hint: null });
-  const score = delta.life * 1.4 + delta.energyShield * 0.8 + (delta.armour + delta.evasion) * 0.12 + delta.spirit * 1.8 + delta.movementSpeed * 2.5 + delta.chaosRes * 1.2 + (delta.fireRes + delta.coldRes + delta.lightningRes) * 0.4;
+  const rebalanceHints: string[] = [];
+  const resEntries: Array<[string, number, number, string]> = [
+    ["Огонь", after.fireResUncapped, after.fireGap, "Руну пустыни"],
+    ["Холод", after.coldResUncapped, after.coldGap, "Ледниковую руну"],
+    ["Молния", after.lightningResUncapped, after.lightningGap, "Руну шторма"],
+  ];
+  for (const [need, , gap, targetRune] of resEntries) {
+    if (gap <= 0.5) continue;
+    for (const [over, overVal, , srcRune] of resEntries) {
+      const overcap = overVal - cap;
+      if (over === need || overcap < 12) continue;
+      const swaps = Math.min(Math.max(1, Math.floor(overcap / 14)), Math.max(1, Math.ceil(gap / 14)));
+      rebalanceHints.push(`${over} в перекапе (+${Math.round(overcap)}%), а ${need} не хватает ${Math.round(gap)}% → замени ${swaps}× ${srcRune} на ${targetRune} (+14%).`);
+      break;
+    }
+  }
+  let weaponDpsImpact: WeaponDpsImpact | null = null;
+  if (activeWeapon) {
+    const bRes = previewCalculateDpsWithGear(activeWeapon, profile);
+    const aRes = previewCalculateDpsWithGear(activeWeapon, afterProfile);
+    const dDps = aRes.combined.totalDps - bRes.combined.totalDps;
+    const dProj = aRes.projSkillLevels - bRes.projSkillLevels;
+    if (Math.abs(dDps) > 0.05 || dProj !== 0) {
+      weaponDpsImpact = {
+        beforeDps: bRes.combined.totalDps,
+        afterDps: aRes.combined.totalDps,
+        deltaDps: dDps,
+        deltaPct: pctDelta(bRes.combined.totalDps, aRes.combined.totalDps),
+        deltaProjLevels: dProj,
+      };
+    }
+  }
+  const score = delta.life * 1.4 + delta.energyShield * 0.8 + (delta.armour + delta.evasion) * 0.12 + delta.spirit * 1.8 + delta.movementSpeed * 2.5 + delta.chaosRes * 1.2 + (delta.fireRes + delta.coldRes + delta.lightningRes) * 0.4 + (weaponDpsImpact ? weaponDpsImpact.deltaDps * 0.9 + weaponDpsImpact.deltaProjLevels * 30 : 0);
   let verdict: GearVerdict = "sidegrade";
   let verdictSummary = "Примерно равно текущему предмету — смотри по нужным статам.";
   if (hasCritGap && score > 15) { verdict = "upgradeWithGaps"; verdictSummary = "По защите лучше, но проседают резисты — проверь подсказки ниже."; }
   else if (hasCritGap) { verdict = "downgrade"; verdictSummary = "Не стоит надевать без компенсации: падают стихийные резисты."; }
   else if (score > 20) { verdict = "upgrade"; verdictSummary = "Хорошая замена: прибавка к защите и без просадок по резистам."; }
   else if (score < -20) { verdict = "downgrade"; verdictSummary = "Слабее текущего предмета в этом слоте."; }
-  return { slot: targetSlot, before, after, delta, alerts, verdict, verdictSummary };
+  return { slot: targetSlot, before, after, delta, alerts, rebalanceHints, weaponDpsImpact, verdict, verdictSummary };
 }

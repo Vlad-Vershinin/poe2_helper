@@ -3,20 +3,25 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardPaste,
+  ExternalLink,
   FileText,
   Settings2,
   ShieldAlert,
+  Sparkles,
+  Swords,
   Trash2,
 } from "lucide-react";
 import { evaluateGearSwap } from "../lib/api";
-import { rarityColor } from "../lib/format";
+import { fmtDps, fmtSignedDps, fmtSignedPct, rarityColor } from "../lib/format";
 import type {
+  ArmorRuneSpec,
   CharacterConfig,
   CharacterProfile,
   CharacterTotals,
   GearItem,
   GearSlot,
   GearSwapEvaluation,
+  WeaponStats,
 } from "../types/poe2";
 
 const SLOT_ORDER: Array<{ slot: GearSlot; label: string }> = [
@@ -38,18 +43,22 @@ export function slotLabelRu(slot: GearSlot): string {
 interface CharacterViewProps {
   profile: CharacterProfile;
   totals: CharacterTotals;
+  armorRunes: ArmorRuneSpec[];
+  activeWeapon: WeaponStats | null;
   equipCaptureMode: boolean;
   onToggleEquipCapture: () => void;
   candidate: GearItem | null;
   candidateSlot: GearSlot | null;
   onCandidateSlotChange: (slot: GearSlot) => void;
   onConfigChange: (config: CharacterConfig) => void;
-  onEquipCandidate: () => void;
+  onEquipCandidate: (simulatedRunes: ArmorRuneSpec[]) => void;
   onClearCandidate: () => void;
   onPasteToSlot: (slot: GearSlot) => void;
   onClearSlot: (slot: GearSlot) => void;
   onInspectClipboard: () => void;
   onParseCandidateText: (text: string) => void;
+  onOpenGearTrade: (item: GearItem) => void;
+  onEvaluationChange?: (evalResult: GearSwapEvaluation | null) => void;
 }
 
 function summarizeItem(item: GearItem): string {
@@ -76,6 +85,8 @@ function fmtSignedInt(val: number, suffix = ""): string {
 export function CharacterView({
   profile,
   totals,
+  armorRunes,
+  activeWeapon,
   equipCaptureMode,
   onToggleEquipCapture,
   candidate,
@@ -88,28 +99,45 @@ export function CharacterView({
   onClearSlot,
   onInspectClipboard,
   onParseCandidateText,
+  onOpenGearTrade,
+  onEvaluationChange,
 }: CharacterViewProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [evaluation, setEvaluation] = useState<GearSwapEvaluation | null>(null);
+  const [simRunes, setSimRunes] = useState<ArmorRuneSpec[]>([]);
 
   const effectiveSlot = candidateSlot ?? candidate?.slot ?? "bodyArmour";
+
+  // Сбрасываем примеренные руны при смене предмета-кандидата.
+  useEffect(() => {
+    if (!candidate || armorRunes.length === 0) {
+      setSimRunes([]);
+      return;
+    }
+    const empty = armorRunes.find((r) => r.id === "empty") ?? armorRunes[0];
+    setSimRunes(Array.from({ length: Math.min(candidate.emptySockets, 3) }, () => empty));
+  }, [candidate, armorRunes]);
 
   useEffect(() => {
     if (!candidate) {
       setEvaluation(null);
+      onEvaluationChange?.(null);
       return;
     }
     let cancelled = false;
     (async () => {
-      const res = await evaluateGearSwap(profile, effectiveSlot, candidate);
-      if (!cancelled) setEvaluation(res);
+      const res = await evaluateGearSwap(profile, effectiveSlot, candidate, simRunes, activeWeapon);
+      if (!cancelled) {
+        setEvaluation(res);
+        onEvaluationChange?.(res);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [profile, effectiveSlot, candidate]);
+  }, [profile, effectiveSlot, candidate, simRunes, activeWeapon, onEvaluationChange]);
 
   const resPills = [
     {
@@ -323,6 +351,26 @@ export function CharacterView({
                 />
               </label>
             </div>
+            <div className="field-grid" style={{ paddingTop: 6, borderTop: "1px solid var(--line-subtle)" }}>
+              <label className="field-label">
+                Лига для трейда (trade2)
+                <input
+                  type="text"
+                  className="num-input"
+                  value={profile.config.tradeLeague ?? "Standard"}
+                  onChange={(e) => updateCfg("tradeLeague", e.target.value)}
+                  placeholder="Standard"
+                />
+              </label>
+              <label className="checkbox-label" style={{ alignSelf: "end", paddingBottom: 7 }}>
+                <input
+                  type="checkbox"
+                  checked={profile.config.tradeRuSite ?? true}
+                  onChange={(e) => updateCfg("tradeRuSite", e.target.checked)}
+                />
+                Открывать ru.pathofexile.com
+              </label>
+            </div>
             <div className="text-muted" style={{ fontSize: 11.5 }}>
               Базовые значения нужны, только если хочешь учесть сопротивления и атрибуты с дерева
               умений или амулета/камней. Профиль сохраняется автоматически.
@@ -498,15 +546,27 @@ export function CharacterView({
                       {candidate.emptySockets > 0
                         ? ` · Пустых гнёзд: ${candidate.emptySockets}`
                         : ""}
+                      {candidate.affixes?.detected
+                        ? ` · П ${candidate.affixes.prefixes}/${candidate.affixes.maxPrefixes} · С ${candidate.affixes.suffixes}/${candidate.affixes.maxSuffixes}`
+                        : ""}
                     </div>
                   </div>
                   <div className="inline-actions">
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={onEquipCandidate}
+                      onClick={() => onEquipCandidate(simRunes)}
                     >
                       Надеть в слот
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onOpenGearTrade(candidate)}
+                      title="Открыть поиск аналогов на pathofexile.com/trade2"
+                    >
+                      <ExternalLink size={12} />
+                      Трейд
                     </button>
                     <button
                       type="button"
@@ -517,6 +577,42 @@ export function CharacterView({
                     </button>
                   </div>
                 </div>
+
+                {simRunes.length > 0 && (
+                  <div className="armor-rune-sim">
+                    <span className="sim-label" style={{ fontSize: 12 }}>
+                      Примерить руны в гнёзда:
+                    </span>
+                    <div className="socket-list">
+                      {simRunes.map((rune, idx) => (
+                        <div key={idx} className="socket-row">
+                          <span className="socket-row-label">
+                            <span className={`socket-dot ${rune.id !== "empty" ? "filled" : ""}`} />
+                            Гнездо {idx + 1}
+                          </span>
+                          <select
+                            className="select-input"
+                            value={rune.id}
+                            aria-label={`Руна для гнезда брони ${idx + 1}`}
+                            onChange={(e) => {
+                              const picked =
+                                armorRunes.find((r) => r.id === e.target.value) ?? armorRunes[0];
+                              setSimRunes((prev) =>
+                                prev.map((item, i) => (i === idx ? picked : item))
+                              );
+                            }}
+                          >
+                            {armorRunes.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {(candidate.slot === "ring1" || candidate.slot === "ring2") && (
                   <div className="inline-actions">
@@ -549,6 +645,34 @@ export function CharacterView({
                   </div>
                 </div>
 
+                {evaluation.weaponDpsImpact && (
+                  <div className="dps-impact-row tabular">
+                    <Swords size={14} style={{ color: "var(--accent-sim)", flexShrink: 0 }} />
+                    <span>
+                      Влияние на DPS оружия: {fmtDps(evaluation.weaponDpsImpact.beforeDps)} →{" "}
+                      <strong>{fmtDps(evaluation.weaponDpsImpact.afterDps)}</strong>{" "}
+                      <span
+                        className={
+                          evaluation.weaponDpsImpact.deltaDps >= 0 ? "text-up" : "text-down"
+                        }
+                      >
+                        ({fmtSignedDps(evaluation.weaponDpsImpact.deltaDps)} /{" "}
+                        {fmtSignedPct(evaluation.weaponDpsImpact.deltaPct)})
+                      </span>
+                      {evaluation.weaponDpsImpact.deltaProjLevels !== 0 && (
+                        <>
+                          {" "}
+                          · Умения снарядов{" "}
+                          <strong className={evaluation.weaponDpsImpact.deltaProjLevels > 0 ? "text-up" : "text-down"}>
+                            {evaluation.weaponDpsImpact.deltaProjLevels > 0 ? "+" : ""}
+                            {evaluation.weaponDpsImpact.deltaProjLevels}
+                          </strong>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                )}
+
                 {evaluation.alerts.length > 0 && (
                   <div className="alerts-list">
                     {evaluation.alerts.map((alert, idx) => (
@@ -567,6 +691,22 @@ export function CharacterView({
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {evaluation.rebalanceHints && evaluation.rebalanceHints.length > 0 && (
+                  <div className="rebalance-box">
+                    <Sparkles size={14} style={{ color: "var(--accent-sim)", flexShrink: 0, marginTop: 1 }} />
+                    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                      <span className="alert-title" style={{ color: "var(--accent-sim)" }}>
+                        Балансировка рун (перекап)
+                      </span>
+                      {evaluation.rebalanceHints.map((hint, idx) => (
+                        <span key={idx} className="alert-detail">
+                          {hint}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
 

@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import {
+  buildGearTradeUrl,
+  buildWeaponTradeUrl,
   calculateCharacterTotals,
   calculateDps,
+  calculateDpsWithGear,
   defaultCharacterProfile,
   emptyWeaponStats,
   getAppSettings,
+  getArmorRuneCatalog,
   getCharacterProfile,
   getRuneCatalog,
   isTauriRuntime,
   onClipboardGear,
   onClipboardNotice,
   onClipboardWeapon,
+  openTradeUrl,
   parseGear,
   parseWeapon,
   readClipboardGear,
@@ -19,6 +24,7 @@ import {
   saveCharacterProfile,
   setAlwaysOnTop,
   setClipboardWatch,
+  setCompactMode,
   simulateUpgrade,
 } from "./lib/api";
 import { TopBar, type AppTab } from "./components/TopBar";
@@ -29,13 +35,17 @@ import { ManualStatsEditor } from "./components/ManualStatsEditor";
 import { HistoryStrip } from "./components/HistoryStrip";
 import { CompareView } from "./components/CompareView";
 import { CharacterView, slotLabelRu } from "./components/CharacterView";
+import { MiniHudView } from "./components/MiniHudView";
 import type {
+  ArmorRuneSpec,
   CharacterConfig,
   CharacterProfile,
   CharacterTotals,
+  CombinedDpsResult,
   DpsBreakdown,
   GearItem,
   GearSlot,
+  GearSwapEvaluation,
   SocketableSpec,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
@@ -168,9 +178,16 @@ export function App() {
   const [runes, setRunes] = useState<SocketableSpec[]>([]);
   const runesRef = useRef<SocketableSpec[]>([]);
   runesRef.current = runes;
+  const [armorRunes, setArmorRunes] = useState<ArmorRuneSpec[]>([]);
 
   const [watchEnabled, setWatchEnabled] = useState(isTauri);
   const [alwaysOnTopState, setAlwaysOnTopState] = useState(false);
+  const [compactMode, setCompactModeState] = useState(false);
+  const [hotkey, setHotkey] = useState("Alt+D");
+  const [hudFocus, setHudFocus] = useState<"weapon" | "gear">("weapon");
+  const [includeGearInDps, setIncludeGearInDps] = useState(true);
+  const [combinedDps, setCombinedDps] = useState<CombinedDpsResult | null>(null);
+  const [latestGearEval, setLatestGearEval] = useState<GearSwapEvaluation | null>(null);
 
   const [activeStats, setActiveStats] = useState<WeaponStats | null>(null);
   const [activeDps, setActiveDps] = useState<DpsBreakdown>(EMPTY_DPS);
@@ -248,20 +265,24 @@ export function App() {
     [pushHistory]
   );
 
-  // Инициализация: настройки, каталог рун и сохранённый профиль персонажа.
+  // Инициализация: настройки, каталоги рун и сохранённый профиль персонажа.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [settings, runeList, savedProfile] = await Promise.all([
+      const [settings, runeList, armorRuneList, savedProfile] = await Promise.all([
         getAppSettings(),
         getRuneCatalog(),
+        getArmorRuneCatalog(),
         getCharacterProfile(),
       ]);
       if (cancelled) return;
       setWatchEnabled(settings.watchEnabled);
       setAlwaysOnTopState(settings.alwaysOnTop);
+      setCompactModeState(settings.compactMode ?? false);
+      setHotkey(settings.hotkey ?? "Alt+D");
       setRunes(runeList);
       runesRef.current = runeList;
+      setArmorRunes(armorRuneList);
       setProfile(savedProfile);
       profileRef.current = savedProfile;
       const totals = await calculateCharacterTotals(savedProfile);
@@ -307,6 +328,7 @@ export function App() {
       } else {
         setGearCandidate(item);
         setGearCandidateSlot(item.slot);
+        setHudFocus("gear");
         setTab("character");
         showToast(`Оценка экипировки: ${item.name}`, "info");
       }
@@ -329,6 +351,22 @@ export function App() {
       cancelled = true;
     };
   }, [activeStats]);
+
+  // Пересчёт DPS с учётом надетого колчана/колец/перчаток.
+  useEffect(() => {
+    if (!activeStats) {
+      setCombinedDps(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const res = await calculateDpsWithGear(activeStats, profile);
+      if (!cancelled) setCombinedDps(res);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStats, profile]);
 
   // Пересчёт симуляции апгрейда.
   useEffect(() => {
@@ -363,6 +401,7 @@ export function App() {
           );
         } else {
           loadWeapon(payload.stats, payload.dps, payload.stats.rawText ?? "", false);
+          setHudFocus("weapon");
           if (tabRef.current === "character") setTab("calculator");
           showToast(
             `Подхвачено: ${payload.stats.name} (${payload.dps.totalDps.toFixed(1)} DPS)`,
@@ -535,6 +574,44 @@ export function App() {
     }
   };
 
+  const handleToggleCompactMode = async () => {
+    try {
+      const next = !compactMode;
+      const applied = await setCompactMode(next);
+      setCompactModeState(applied);
+      if (applied) setAlwaysOnTopState(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const handleOpenWeaponTrade = async () => {
+    if (!activeStats) return;
+    try {
+      const url = await buildWeaponTradeUrl(
+        activeStats,
+        profile.config.tradeLeague ?? "Standard",
+        profile.config.tradeRuSite ?? true
+      );
+      await openTradeUrl(url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const handleOpenGearTrade = async (item: GearItem) => {
+    try {
+      const url = await buildGearTradeUrl(
+        item,
+        profile.config.tradeLeague ?? "Standard",
+        profile.config.tradeRuSite ?? true
+      );
+      await openTradeUrl(url);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
   const handlePasteToSlot = async (slot: "current" | "candidate") => {
     try {
       const res = await readClipboardWeapon();
@@ -569,6 +646,52 @@ export function App() {
 
   const hasSimDelta = simResult !== null && Math.abs(simResult.deltaTotalDps) > 0.05;
 
+  if (compactMode) {
+    return (
+      <div className="app-shell">
+        <MiniHudView
+          focus={hudFocus}
+          onFocusChange={setHudFocus}
+          watchEnabled={watchEnabled}
+          onToggleWatch={handleToggleWatch}
+          onExpand={handleToggleCompactMode}
+          hotkey={hotkey}
+          activeStats={activeStats}
+          activeDps={activeDps}
+          simResult={simResult}
+          combinedDps={combinedDps}
+          includeGearInDps={includeGearInDps}
+          gearCandidate={gearCandidate}
+          gearCandidateSlot={gearCandidateSlot}
+          gearEval={latestGearEval}
+          onEquipCandidate={() => {
+            if (!gearCandidate) return;
+            const target = gearCandidateSlot ?? gearCandidate.slot;
+            const next: CharacterProfile = {
+              ...profileRef.current,
+              slots: {
+                ...profileRef.current.slots,
+                [target]: { ...gearCandidate, slot: target },
+              },
+            };
+            void persistProfile(next);
+            showToast(`Надето: ${gearCandidate.name}`, "success");
+            setGearCandidate(null);
+          }}
+          onOpenWeaponTrade={handleOpenWeaponTrade}
+          onOpenGearTrade={() => {
+            if (gearCandidate) void handleOpenGearTrade(gearCandidate);
+          }}
+        />
+        {toast && (
+          <div className={`toast ${toast.kind}`} role="status" aria-live="polite">
+            {toast.message}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <TopBar
@@ -578,6 +701,8 @@ export function App() {
         onToggleWatch={handleToggleWatch}
         alwaysOnTop={alwaysOnTopState}
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
+        onEnterCompactMode={handleToggleCompactMode}
+        hotkey={hotkey}
         onReadClipboard={handleReadClipboard}
         isTauri={isTauri}
       />
@@ -618,6 +743,7 @@ export function App() {
                       setCandidateSlot(activeStats);
                       showToast(`В слот B: ${activeStats.name}`, "success");
                     }}
+                    onOpenTrade={handleOpenWeaponTrade}
                     onClear={handleClear}
                   />
                   {manualOpen && (
@@ -628,6 +754,9 @@ export function App() {
                 <DpsForgePanel
                   stats={activeStats}
                   dps={activeDps}
+                  combinedDps={combinedDps}
+                  includeGearInDps={includeGearInDps}
+                  onToggleIncludeGear={() => setIncludeGearInDps((v) => !v)}
                   runes={runes}
                   simInput={simInput}
                   result={simResult}
@@ -669,6 +798,8 @@ export function App() {
           <CharacterView
             profile={profile}
             totals={charTotals}
+            armorRunes={armorRunes}
+            activeWeapon={activeStats}
             equipCaptureMode={equipCaptureMode}
             onToggleEquipCapture={() => setEquipCaptureMode((v) => !v)}
             candidate={gearCandidate}
@@ -677,14 +808,37 @@ export function App() {
             onConfigChange={(config: CharacterConfig) => {
               void persistProfile({ ...profileRef.current, config });
             }}
-            onEquipCandidate={() => {
+            onEquipCandidate={(simulatedRunes) => {
               if (!gearCandidate) return;
               const target = gearCandidateSlot ?? gearCandidate.slot;
+              const equippedItem = { ...gearCandidate, slot: target };
+              if (simulatedRunes.length > 0) {
+                let incDef = 0;
+                let used = 0;
+                for (const r of simulatedRunes) {
+                  if (r.id === "empty") continue;
+                  used++;
+                  equippedItem.fireRes += r.fireRes;
+                  equippedItem.coldRes += r.coldRes;
+                  equippedItem.lightningRes += r.lightningRes;
+                  equippedItem.chaosRes += r.chaosRes;
+                  equippedItem.life += r.flatLife;
+                  equippedItem.mana += r.flatMana;
+                  incDef += r.incDefensePct;
+                }
+                if (incDef > 0) {
+                  const m = 1 + incDef / 100;
+                  equippedItem.armour *= m;
+                  equippedItem.evasion *= m;
+                  equippedItem.energyShield *= m;
+                }
+                equippedItem.emptySockets = Math.max(0, equippedItem.emptySockets - used);
+              }
               const next: CharacterProfile = {
                 ...profileRef.current,
                 slots: {
                   ...profileRef.current.slots,
-                  [target]: { ...gearCandidate, slot: target },
+                  [target]: equippedItem,
                 },
               };
               void persistProfile(next);
@@ -716,6 +870,7 @@ export function App() {
                 const item = await readClipboardGear();
                 setGearCandidate(item);
                 setGearCandidateSlot(item.slot);
+                setHudFocus("gear");
                 showToast(`Оценка экипировки: ${item.name}`, "info");
               } catch (err) {
                 showToast(err instanceof Error ? err.message : String(err), "error");
@@ -726,11 +881,14 @@ export function App() {
                 const item = await parseGear(text);
                 setGearCandidate(item);
                 setGearCandidateSlot(item.slot);
+                setHudFocus("gear");
                 showToast(`Оценка экипировки: ${item.name}`, "info");
               } catch (err) {
                 showToast(err instanceof Error ? err.message : String(err), "error");
               }
             }}
+            onOpenGearTrade={handleOpenGearTrade}
+            onEvaluationChange={setLatestGearEval}
           />
         ) : (
           <CompareView

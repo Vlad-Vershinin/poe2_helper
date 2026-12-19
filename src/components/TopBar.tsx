@@ -1,4 +1,4 @@
-import { ClipboardPaste, Pin, PinOff, Scale, Shield, Swords } from "lucide-react";
+import { ClipboardPaste, Minimize2, Pin, PinOff, Scale, Shield, Swords } from "lucide-react";
 
 export type AppTab = "calculator" | "character" | "compare";
 
@@ -9,6 +9,8 @@ interface TopBarProps {
   onToggleWatch: () => void;
   alwaysOnTop: boolean;
   onToggleAlwaysOnTop: () => void;
+  onEnterCompactMode: () => void;
+  hotkey: string;
   onReadClipboard: () => void;
   isTauri: boolean;
 }
@@ -20,6 +22,8 @@ export function TopBar({
   onToggleWatch,
   alwaysOnTop,
   onToggleAlwaysOnTop,
+  onEnterCompactMode,
+  hotkey,
   onReadClipboard,
   isTauri,
 }: TopBarProps) {
@@ -95,6 +99,16 @@ export function TopBar({
           >
             <span className={`pulse-dot ${watchEnabled ? "on" : ""}`} />
             Авто Ctrl+C
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onEnterCompactMode}
+            title={`Компактный мини-HUD поверх игры (${hotkey} — скрыть/показать)`}
+          >
+            <Minimize2 size={12} />
+            Мини
           </button>
 
           <button

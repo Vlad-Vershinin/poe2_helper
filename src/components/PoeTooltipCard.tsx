@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp, FilePenLine, FileText, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink, FilePenLine, FileText, Trash2 } from "lucide-react";
 import { fmtNum, fmtRange, rarityColor } from "../lib/format";
 import type { DamageRange, SocketableSpec, WeaponStats } from "../types/poe2";
 
@@ -17,6 +17,7 @@ interface PoeTooltipCardProps {
   onSocketClick: (index: number) => void;
   onAssignCurrent: () => void;
   onAssignCandidate: () => void;
+  onOpenTrade: () => void;
   onClear: () => void;
 }
 
@@ -54,6 +55,7 @@ export function PoeTooltipCard({
   onSocketClick,
   onAssignCurrent,
   onAssignCandidate,
+  onOpenTrade,
   onClear,
 }: PoeTooltipCardProps) {
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -197,6 +199,17 @@ export function PoeTooltipCard({
             </>
           )}
 
+          {stats.affixes?.detected && (
+            <div className="tt-affix-line tabular">
+              Префиксы {stats.affixes.prefixes}/{stats.affixes.maxPrefixes} · Суффиксы{" "}
+              {stats.affixes.suffixes}/{stats.affixes.maxSuffixes}
+              {stats.affixes.prefixes < stats.affixes.maxPrefixes ||
+              stats.affixes.suffixes < stats.affixes.maxSuffixes
+                ? " — есть слот"
+                : " — забит"}
+            </div>
+          )}
+
           {stats.mods.length > 0 && (
             <>
               <DiamondDivider />
@@ -283,6 +296,15 @@ export function PoeTooltipCard({
         >
           <FileText size={12} />
           Текст
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onOpenTrade}
+          title="Найти похожие предметы на официальном трейде PoE2"
+        >
+          <ExternalLink size={12} />
+          Трейд
         </button>
         <button
           type="button"
