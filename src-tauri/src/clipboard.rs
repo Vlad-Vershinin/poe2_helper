@@ -10,6 +10,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::poe2::calculator::calculate_dps;
+use crate::poe2::gear::parse_poe2_gear;
 use crate::poe2::models::{DpsBreakdown, ParseError, WeaponStats};
 use crate::poe2::parser::{is_poe2_item_text, parse_poe2_weapon};
 
@@ -86,10 +87,14 @@ pub fn start_clipboard_watcher(app: AppHandle, watch_enabled: Arc<AtomicBool>) {
                         let _ = app.emit("poe2:clipboard-weapon", payload);
                     }
                     Err(ParseError::NotAWeapon) => {
-                        let _ = app.emit(
-                            "poe2:clipboard-notice",
-                            "Скопирован предмет PoE2, но это не оружие",
-                        );
+                        if let Ok(gear) = parse_poe2_gear(&text) {
+                            let _ = app.emit("poe2:clipboard-gear", gear);
+                        } else {
+                            let _ = app.emit(
+                                "poe2:clipboard-notice",
+                                "Скопирован предмет PoE2, но это не оружие и не экипировка",
+                            );
+                        }
                     }
                     Err(_) => {}
                 }

@@ -211,6 +211,7 @@ pub struct WeaponComparison {
 pub enum ParseError {
     NotPoeItem,
     NotAWeapon,
+    NotGear,
     InvalidFormat(String),
 }
 
@@ -222,6 +223,9 @@ impl fmt::Display for ParseError {
             }
             Self::NotAWeapon => {
                 write!(f, "Предмет распознан, но у него нет урона и скорости атаки (похоже, это не оружие)")
+            }
+            Self::NotGear => {
+                write!(f, "Предмет распознан, но это не броня, бижутерия или предмет во вторую руку")
             }
             Self::InvalidFormat(msg) => write!(f, "Не удалось разобрать формат предмета: {msg}"),
         }

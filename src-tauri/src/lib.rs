@@ -1,6 +1,7 @@
 pub mod clipboard;
 pub mod commands;
 pub mod poe2;
+pub mod storage;
 
 use std::sync::Arc;
 
@@ -27,6 +28,12 @@ pub fn run() {
             commands::set_always_on_top_cmd,
             commands::set_clipboard_watch_cmd,
             commands::get_app_settings_cmd,
+            commands::parse_gear_cmd,
+            commands::read_clipboard_gear_cmd,
+            commands::get_character_profile_cmd,
+            commands::save_character_profile_cmd,
+            commands::calculate_character_totals_cmd,
+            commands::evaluate_gear_swap_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

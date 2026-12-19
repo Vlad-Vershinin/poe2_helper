@@ -2,16 +2,21 @@ use std::sync::atomic::Ordering;
 
 use arboard::Clipboard;
 use serde::Serialize;
-use tauri::{State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::clipboard::{AppState, ParsedWeaponResponse};
 use crate::poe2::calculator::{calculate_dps, compare_weapons, simulate_upgrade};
+use crate::poe2::gear::{
+    calculate_character_totals, evaluate_gear_swap, parse_poe2_gear, CharacterProfile,
+    CharacterTotals, GearItem, GearSlot, GearSwapEvaluation,
+};
 use crate::poe2::models::{
     DpsBreakdown, SocketableSpec, UpgradeSimulationInput, UpgradeSimulationResult,
     WeaponComparison, WeaponStats,
 };
 use crate::poe2::parser::parse_poe2_weapon;
 use crate::poe2::runes::get_rune_catalog;
+use crate::storage::{load_character_profile, save_character_profile};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,4 +92,47 @@ pub fn get_app_settings_cmd(state: State<'_, AppState>) -> AppSettings {
         watch_enabled: state.watch_enabled.load(Ordering::Relaxed),
         always_on_top: state.always_on_top.load(Ordering::Relaxed),
     }
+}
+
+#[tauri::command]
+pub fn parse_gear_cmd(raw_text: String) -> Result<GearItem, String> {
+    parse_poe2_gear(&raw_text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn read_clipboard_gear_cmd() -> Result<GearItem, String> {
+    let mut clipboard =
+        Clipboard::new().map_err(|e| format!("Не удалось открыть буфер обмена: {e}"))?;
+    let text = clipboard
+        .get_text()
+        .map_err(|e| format!("В буфере обмена нет текста: {e}"))?;
+    parse_poe2_gear(&text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_character_profile_cmd(app: AppHandle) -> CharacterProfile {
+    load_character_profile(&app)
+}
+
+#[tauri::command]
+pub fn save_character_profile_cmd(
+    app: AppHandle,
+    profile: CharacterProfile,
+) -> Result<CharacterTotals, String> {
+    save_character_profile(&app, &profile)?;
+    Ok(calculate_character_totals(&profile))
+}
+
+#[tauri::command]
+pub fn calculate_character_totals_cmd(profile: CharacterProfile) -> CharacterTotals {
+    calculate_character_totals(&profile)
+}
+
+#[tauri::command]
+pub fn evaluate_gear_swap_cmd(
+    profile: CharacterProfile,
+    target_slot: GearSlot,
+    candidate: GearItem,
+) -> GearSwapEvaluation {
+    evaluate_gear_swap(&profile, target_slot, &candidate)
 }
