@@ -387,6 +387,10 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
     set_max_affixes(item.rarity, &mut item.affixes);
 
     let mut detected_rune_lines: u32 = 0;
+    let mut has_prop_armour = false;
+    let mut has_prop_evasion = false;
+    let mut has_prop_es = false;
+    let mut deferred_mods: Vec<String> = Vec::new();
 
     for section in &sections[1..] {
         // Многострочная секция требований (`Requirements:` / `Требования:`)
@@ -444,6 +448,7 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
             if let Some(val) = strip_any_prefix(line, &["Armour:", "Броня:"]) {
                 if let Some(v) = extract_first_f64(val) {
                     item.armour = v;
+                    has_prop_armour = true;
                 }
                 section_had_property = true;
                 continue;
@@ -455,6 +460,7 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
             ) {
                 if let Some(v) = extract_first_f64(val) {
                     item.evasion = v;
+                    has_prop_evasion = true;
                 }
                 section_had_property = true;
                 continue;
@@ -465,6 +471,7 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
             {
                 if let Some(v) = extract_first_f64(val) {
                     item.energy_shield = v;
+                    has_prop_es = true;
                 }
                 section_had_property = true;
                 continue;
@@ -502,9 +509,19 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
                 item.mods.push(line.to_string());
 
                 let clean = strip_roll_annotations(clean_raw);
-                apply_gear_mod(&clean, &mut item);
+                deferred_mods.push(clean);
             }
         }
+    }
+
+    for clean in &deferred_mods {
+        apply_gear_mod(
+            clean,
+            &mut item,
+            !has_prop_armour,
+            !has_prop_evasion,
+            !has_prop_es,
+        );
     }
 
     item.empty_sockets = item.sockets.saturating_sub(detected_rune_lines);
@@ -554,7 +571,13 @@ fn parse_inline_requirements(val: &str, req: &mut ItemRequirements) {
     }
 }
 
-fn apply_gear_mod(clean: &str, item: &mut GearItem) {
+fn apply_gear_mod(
+    clean: &str,
+    item: &mut GearItem,
+    allow_flat_armour: bool,
+    allow_flat_evasion: bool,
+    allow_flat_es: bool,
+) {
     let lower = clean.to_lowercase();
     let Some(val) = extract_signed_first_f64(clean) else {
         return;
@@ -562,6 +585,32 @@ fn apply_gear_mod(clean: &str, item: &mut GearItem) {
 
     // Пропускаем условные / вражеские формулировки
     if lower.contains("if you") || lower.contains("если вы") || lower.contains("minions") || lower.contains("приспешник") {
+        return;
+    }
+
+    // Плоские защиты на поясах / кольцах / амулетах (только когда нет локального свойства предмета,
+    // чтобы не задвоить Броню/Уклонение/ЭЩ на самом доспехе или шлеме).
+    if allow_flat_armour
+        && !lower.contains('%')
+        && (lower.contains("to armour") || lower.contains("к броне"))
+    {
+        item.armour += val;
+        return;
+    }
+    if allow_flat_evasion
+        && !lower.contains('%')
+        && (lower.contains("to evasion") || lower.contains("к уклонению"))
+    {
+        item.evasion += val;
+        return;
+    }
+    if allow_flat_es
+        && !lower.contains('%')
+        && (lower.contains("to maximum energy shield")
+            || lower.contains("к максимуму энергетического щита")
+            || lower.contains("к энергощиту"))
+    {
+        item.energy_shield += val;
         return;
     }
 
@@ -1314,5 +1363,52 @@ Level: 48
         assert!(hints[0].contains("Холод"));
         assert!(hints[0].contains("Огонь"));
         assert!(hints[0].contains("Руну пустыни"));
+    }
+
+    #[test]
+    fn parses_belt_flat_armour_and_ring_flat_evasion_without_double_counting_helmet() {
+        let belt_text = "\
+Класс предмета: Пояса
+Редкость: Редкий
+Племенная ловушка
+Ремень из сыромятной кожи
+--------
++111(108-140) к броне
++18(17-20) к силе
+";
+        let belt = parse_poe2_gear(belt_text).expect("should parse belt");
+        assert!((belt.armour - 111.0).abs() < 1e-6);
+        assert!((belt.strength - 18.0).abs() < 1e-6);
+
+        let ring_text = "\
+Класс предмета: Кольца
+Редкость: Редкий
+Драконья спираль
+Кольцо с рубином
+--------
++30(20-30)% к сопротивлению огню
+--------
++21(18-38) к уклонению
++5(5-7) ко всем характеристикам
+";
+        let ring = parse_poe2_gear(ring_text).expect("should parse ring");
+        assert!((ring.evasion - 21.0).abs() < 1e-6);
+        assert!((ring.fire_res - 30.0).abs() < 1e-6);
+
+        let helmet_text = "\
+Класс предмета: Шлемы
+Редкость: Редкий
+Испорченная звезда
+Большой шлем воина
+--------
+Броня: 317 (augmented)
+--------
++126(99-127) к броне
++14% к сопротивлению огню (rune)
+";
+        let helmet = parse_poe2_gear(helmet_text).expect("should parse helmet");
+        // Локальная броня шлема уже учтена в свойстве `Броня: 317`, НЕ задваиваем!
+        assert!((helmet.armour - 317.0).abs() < 1e-6);
+        assert!((helmet.fire_res - 14.0).abs() < 1e-6);
     }
 }

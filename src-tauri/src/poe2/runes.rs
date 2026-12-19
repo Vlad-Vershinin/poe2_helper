@@ -91,7 +91,7 @@ mod tests {
         assert_eq!(storm.flat_lightning, DamageRange::new(1.0, 30.0));
 
         let armor_catalog = get_armor_rune_catalog();
-        assert_eq!(armor_catalog.len(), 8);
+        assert_eq!(armor_catalog.len(), 14);
         let mut armor_ids = HashSet::new();
         for rune in &armor_catalog {
             assert!(
@@ -108,7 +108,7 @@ mod tests {
     }
 }
 
-/// Каталог рун и ядер души для брони и бижутерии (вкладки «Персонаж» и балансировщик резистов).
+/// Каталог рун и ядер души для брони и бижутерии (тиры +10% / +12% / +14%).
 pub fn get_armor_rune_catalog() -> Vec<ArmorRuneSpec> {
     vec![
         ArmorRuneSpec {
@@ -117,20 +117,56 @@ pub fn get_armor_rune_catalog() -> Vec<ArmorRuneSpec> {
             ..ArmorRuneSpec::default()
         },
         ArmorRuneSpec {
+            id: "lesser_desert_armor".into(),
+            label: "Малая руна пустыни (+10% огня)".into(),
+            fire_res: 10.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
             id: "desert_armor".into(),
-            label: "Руна пустыни (+14% огня)".into(),
+            label: "Руна пустыни (+12% огня)".into(),
+            fire_res: 12.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "greater_desert_armor".into(),
+            label: "Большая руна пустыни (+14% огня)".into(),
             fire_res: 14.0,
             ..ArmorRuneSpec::default()
         },
         ArmorRuneSpec {
+            id: "lesser_glacial_armor".into(),
+            label: "Малая ледниковая руна (+10% холода)".into(),
+            cold_res: 10.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
             id: "glacial_armor".into(),
-            label: "Ледниковая руна (+14% холода)".into(),
+            label: "Ледниковая руна (+12% холода)".into(),
+            cold_res: 12.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "greater_glacial_armor".into(),
+            label: "Большая ледниковая руна (+14% холода)".into(),
             cold_res: 14.0,
             ..ArmorRuneSpec::default()
         },
         ArmorRuneSpec {
+            id: "lesser_storm_armor".into(),
+            label: "Малая руна шторма (+10% молнии)".into(),
+            lightning_res: 10.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
             id: "storm_armor".into(),
-            label: "Руна шторма (+14% молнии)".into(),
+            label: "Руна шторма (+12% молнии)".into(),
+            lightning_res: 12.0,
+            ..ArmorRuneSpec::default()
+        },
+        ArmorRuneSpec {
+            id: "greater_storm_armor".into(),
+            label: "Большая руна шторма (+14% молнии)".into(),
             lightning_res: 14.0,
             ..ArmorRuneSpec::default()
         },
