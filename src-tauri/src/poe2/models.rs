@@ -206,16 +206,6 @@ pub struct WeaponComparison {
     pub verdict: ComparisonVerdict,
 }
 
-/// Пресет примера предмета для быстрого старта.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SamplePreset {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-    pub raw_text: String,
-}
-
 /// Ошибки парсинга с человекочитаемыми сообщениями для UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {

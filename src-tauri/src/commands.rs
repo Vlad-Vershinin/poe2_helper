@@ -7,11 +7,11 @@ use tauri::{State, WebviewWindow};
 use crate::clipboard::{AppState, ParsedWeaponResponse};
 use crate::poe2::calculator::{calculate_dps, compare_weapons, simulate_upgrade};
 use crate::poe2::models::{
-    DpsBreakdown, SamplePreset, SocketableSpec, UpgradeSimulationInput, UpgradeSimulationResult,
+    DpsBreakdown, SocketableSpec, UpgradeSimulationInput, UpgradeSimulationResult,
     WeaponComparison, WeaponStats,
 };
 use crate::poe2::parser::parse_poe2_weapon;
-use crate::poe2::presets::{get_rune_catalog, get_sample_presets};
+use crate::poe2::runes::get_rune_catalog;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,11 +43,6 @@ pub fn simulate_upgrade_cmd(
 #[tauri::command]
 pub fn compare_weapons_cmd(current: WeaponStats, candidate: WeaponStats) -> WeaponComparison {
     compare_weapons(&current, &candidate)
-}
-
-#[tauri::command]
-pub fn get_presets_cmd() -> Vec<SamplePreset> {
-    get_sample_presets()
 }
 
 #[tauri::command]

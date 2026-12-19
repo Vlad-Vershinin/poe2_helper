@@ -22,7 +22,6 @@ pub fn run() {
             commands::calculate_dps_cmd,
             commands::simulate_upgrade_cmd,
             commands::compare_weapons_cmd,
-            commands::get_presets_cmd,
             commands::get_rune_catalog_cmd,
             commands::read_clipboard_weapon_cmd,
             commands::set_always_on_top_cmd,

@@ -1,0 +1,93 @@
+use super::models::{DamageRange, SocketableSpec};
+
+/// Каталог рун для боевого оружия в PoE2 (используется в симуляторе апгрейдов).
+pub fn get_rune_catalog() -> Vec<SocketableSpec> {
+    vec![
+        SocketableSpec {
+            id: "empty".into(),
+            label: "Пустое гнездо".into(),
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "lesser_iron".into(),
+            label: "Малая железная руна (+14% физ.)".into(),
+            inc_phys_pct: 14.0,
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "iron".into(),
+            label: "Железная руна (+16% физ.)".into(),
+            inc_phys_pct: 16.0,
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "greater_iron".into(),
+            label: "Большая железная руна (+18% физ.)".into(),
+            inc_phys_pct: 18.0,
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "perfect_iron".into(),
+            label: "Идеальная железная руна (+20% физ.)".into(),
+            inc_phys_pct: 20.0,
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "desert".into(),
+            label: "Руна пустыни (+7–11 огонь)".into(),
+            flat_fire: DamageRange::new(7.0, 11.0),
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "glacial".into(),
+            label: "Ледниковая руна (+6–10 холод)".into(),
+            flat_cold: DamageRange::new(6.0, 10.0),
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "greater_glacial".into(),
+            label: "Большая ледниковая руна (+9–15 холод)".into(),
+            flat_cold: DamageRange::new(9.0, 15.0),
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "storm".into(),
+            label: "Грозовая руна (+1–20 молния)".into(),
+            flat_lightning: DamageRange::new(1.0, 20.0),
+            ..SocketableSpec::default()
+        },
+        SocketableSpec {
+            id: "greater_storm".into(),
+            label: "Большая грозовая руна (+1–30 молния)".into(),
+            flat_lightning: DamageRange::new(1.0, 30.0),
+            ..SocketableSpec::default()
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn rune_catalog_is_valid_and_localized() {
+        let catalog = get_rune_catalog();
+        assert_eq!(catalog.len(), 10);
+
+        let mut ids = HashSet::new();
+        for rune in &catalog {
+            assert!(ids.insert(rune.id.as_str()), "duplicate rune id: {}", rune.id);
+            assert!(
+                rune.label.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)),
+                "rune label must contain Cyrillic: {}",
+                rune.label
+            );
+        }
+
+        let perfect = catalog.iter().find(|r| r.id == "perfect_iron").unwrap();
+        assert!((perfect.inc_phys_pct - 20.0).abs() < 1e-6);
+        let storm = catalog.iter().find(|r| r.id == "greater_storm").unwrap();
+        assert_eq!(storm.flat_lightning, DamageRange::new(1.0, 30.0));
+    }
+}

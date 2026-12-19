@@ -153,14 +153,14 @@ pub fn simulate_upgrade(
     // Пояснительные заметки по формуле PoE2.
     if input.target_quality != stats.quality {
         notes.push(format!(
-            "Quality изменено: {}% → {}% (мультипликативный множитель {:.2}× → {:.2}× поверх физ. урона).",
+            "Качество изменено: {}% → {}% (мультипликативный множитель {:.2}× → {:.2}× поверх физ. урона).",
             stats.quality, input.target_quality, q0_mult, new_q_mult
         ));
     }
     if sim_inc_phys > 0.0 || input.extra_inc_phys_pct.abs() > f64::EPSILON {
         let eff_rel = pct_delta(100.0 + base_inc_phys, 100.0 + new_inc_phys);
         notes.push(format!(
-            "Iron Runes / +% физ. складываются аддитивно с базовыми {:.0}%: итого {:.0}% (реальная прибавка к физ. урону {:+.1}%).",
+            "Железные руны / +% физ. складываются аддитивно с базовыми {:.0}%: итого {:.0}% (реальная прибавка к физ. урону {:+.1}%).",
             base_inc_phys, new_inc_phys, eff_rel
         ));
     }
