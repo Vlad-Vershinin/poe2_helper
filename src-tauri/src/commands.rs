@@ -25,6 +25,7 @@ use crate::poe2::parser::parse_poe2_weapon;
 use crate::poe2::runes::{get_armor_rune_catalog, get_rune_catalog};
 use crate::poe2::trade::{build_gear_trade_url, build_weapon_trade_url};
 use crate::storage::{load_character_profile, save_character_profile};
+use crate::updater::{self, UpdateInfo};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +35,7 @@ pub struct AppSettings {
     pub compact_mode: bool,
     pub overlay_mode: bool,
     pub hotkey: String,
+    pub app_version: String,
 }
 
 #[tauri::command]
@@ -147,6 +149,7 @@ pub fn get_app_settings_cmd(state: State<'_, AppState>) -> AppSettings {
         compact_mode: state.compact_mode.load(Ordering::Relaxed),
         overlay_mode: state.overlay_mode.load(Ordering::Relaxed),
         hotkey: "Alt+D".into(),
+        app_version: env!("CARGO_PKG_VERSION").into(),
     }
 }
 
@@ -272,6 +275,26 @@ pub fn open_trade_url_cmd(app: AppHandle, url: String) -> Result<(), String> {
         || url.starts_with("https://ru.pathofexile.com/trade2/");
     if !allowed {
         return Err("Разрешено открывать только ссылки pathofexile.com/trade2".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| format!("Не удалось открыть браузер: {e}"))
+}
+
+#[tauri::command]
+pub async fn check_for_update_cmd() -> Result<UpdateInfo, String> {
+    updater::check_for_update().await
+}
+
+#[tauri::command]
+pub async fn install_update_cmd(app: AppHandle, info: UpdateInfo) -> Result<(), String> {
+    updater::download_and_install_update(&app, &info).await
+}
+
+#[tauri::command]
+pub fn open_release_url_cmd(app: AppHandle, url: String) -> Result<(), String> {
+    if !updater::is_allowed_release_url(&url) {
+        return Err("Разрешено открывать только страницы релизов GitHub этого проекта.".into());
     }
     app.opener()
         .open_url(url, None::<&str>)

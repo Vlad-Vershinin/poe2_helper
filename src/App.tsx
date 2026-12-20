@@ -7,6 +7,7 @@ import {
   calculateDps,
   calculateDpsWithGear,
   calculateSkeletonArmyDps,
+  checkForUpdate,
   defaultCharacterProfile,
   emptyWeaponStats,
   getAppSettings,
@@ -15,10 +16,13 @@ import {
   getRuneCatalog,
   getSkeletonCatalog,
   hideWindow,
+  installUpdate,
   isTauriRuntime,
   onClipboardGear,
   onClipboardNotice,
   onClipboardWeapon,
+  onUpdateProgress,
+  openReleaseUrl,
   openTradeUrl,
   parseGear,
   parseWeapon,
@@ -41,6 +45,7 @@ import { HistoryStrip } from "./components/HistoryStrip";
 import { CompareView } from "./components/CompareView";
 import { CharacterView, slotLabelRu } from "./components/CharacterView";
 import { MiniHudView } from "./components/MiniHudView";
+import { UpdateBanner } from "./components/UpdateBanner";
 import type {
   ArmorRuneSpec,
   CharacterConfig,
@@ -55,6 +60,8 @@ import type {
   SkeletonArmyInput,
   SkeletonCatalogEntry,
   SocketableSpec,
+  UpdateInfo,
+  UpdateProgress,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
   WeaponHistoryEntry,
@@ -62,6 +69,7 @@ import type {
 } from "./types/poe2";
 
 const SKELETON_INPUT_KEY = "poe2_dps_forge_skeleton_input_v1";
+const SKIPPED_UPDATE_KEY = "poe2_dps_forge_skipped_update_v1";
 
 function loadInitialSkeletonInput(): SkeletonArmyInput {
   const fallback: SkeletonArmyInput = {
@@ -221,6 +229,13 @@ export function App() {
   const [overlayMode, setOverlayModeState] = useState(false);
   const [overlayTipDismissed, setOverlayTipDismissed] = useState(false);
   const [hotkey, setHotkey] = useState("Alt+D");
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateBannerOpen, setUpdateBannerOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [hudFocus, setHudFocus] = useState<"weapon" | "gear">("weapon");
   const [includeGearInDps, setIncludeGearInDps] = useState(true);
   const [combinedDps, setCombinedDps] = useState<CombinedDpsResult | null>(null);
@@ -319,6 +334,7 @@ export function App() {
       setCompactModeState(settings.compactMode ?? false);
       setOverlayModeState(settings.overlayMode ?? false);
       setHotkey(settings.hotkey ?? "Alt+D");
+      if (settings.appVersion) setAppVersion(settings.appVersion);
       setRunes(runeList);
       runesRef.current = runeList;
       setArmorRunes(armorRuneList);
@@ -332,6 +348,92 @@ export function App() {
       cancelled = true;
     };
   }, []);
+
+  const handleCheckUpdate = useCallback(
+    async (silent: boolean) => {
+      setCheckingUpdate(true);
+      try {
+        const info = await checkForUpdate();
+        setUpdateInfo(info);
+        setAppVersion(info.currentVersion);
+        if (info.updateAvailable) {
+          let skipped: string | null = null;
+          try {
+            skipped = localStorage.getItem(SKIPPED_UPDATE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+          if (silent) {
+            if (info.canAutoInstall && skipped !== info.latestVersion) {
+              setUpdateBannerOpen(true);
+            }
+          } else {
+            setUpdateError(null);
+            setUpdateBannerOpen(true);
+            showToast(`Доступна версия v${info.latestVersion}`, "info");
+          }
+        } else if (!silent) {
+          showToast(`Установлена последняя версия v${info.currentVersion}`, "success");
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : String(err), "error");
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [showToast]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    setUpdateProgress(null);
+    try {
+      await installUpdate(updateInfo);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setUpdateError(message);
+      setInstallingUpdate(false);
+      showToast(message, "error");
+    }
+  }, [updateInfo, installingUpdate, showToast]);
+
+  const handleDismissUpdate = useCallback(() => {
+    setUpdateBannerOpen(false);
+    if (updateInfo?.latestVersion) {
+      try {
+        localStorage.setItem(SKIPPED_UPDATE_KEY, updateInfo.latestVersion);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [updateInfo]);
+
+  const handleOpenRelease = useCallback(async () => {
+    if (!updateInfo) return;
+    try {
+      await openReleaseUrl(updateInfo.releaseUrl);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }, [updateInfo, showToast]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void onUpdateProgress((p) => setUpdateProgress(p)).then((fn) => {
+      unlisten = fn;
+    });
+    const timer = window.setTimeout(() => {
+      void handleCheckUpdate(true);
+    }, 2000);
+    return () => {
+      window.clearTimeout(timer);
+      if (unlisten) unlisten();
+    };
+  }, [handleCheckUpdate]);
 
   // Сохраняем выбранную армию скелетов локально.
   useEffect(() => {
@@ -818,9 +920,28 @@ export function App() {
         hotkey={hotkey}
         onReadClipboard={handleReadClipboard}
         isTauri={isTauri}
+        appVersion={appVersion}
+        updateInfo={updateInfo}
+        checkingUpdate={checkingUpdate}
+        onCheckUpdate={() => void handleCheckUpdate(false)}
+        onOpenUpdateBanner={() => {
+          setUpdateError(null);
+          setUpdateBannerOpen(true);
+        }}
       />
 
       <main className="app-main">
+        {updateInfo?.updateAvailable && updateBannerOpen && (
+          <UpdateBanner
+            update={updateInfo}
+            installing={installingUpdate}
+            progress={updateProgress}
+            error={updateError}
+            onInstall={() => void handleInstallUpdate()}
+            onOpenRelease={() => void handleOpenRelease()}
+            onDismiss={handleDismissUpdate}
+          />
+        )}
         {overlayMode && !overlayTipDismissed && (
           <div className="preview-note" style={{ justifyContent: "space-between" }}>
             <span>

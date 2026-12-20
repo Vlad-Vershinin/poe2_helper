@@ -23,6 +23,8 @@ import type {
   SkeletonDpsRow,
   SkeletonType,
   SocketableSpec,
+  UpdateInfo,
+  UpdateProgress,
   UpgradeSimulationInput,
   UpgradeSimulationResult,
   WeaponComparison,
@@ -258,7 +260,117 @@ export async function getAppSettings(): Promise<AppSettings> {
     compactMode: false,
     overlayMode: false,
     hotkey: "Alt+D",
+    appVersion: "0.1.0",
   };
+}
+
+const PREVIEW_CURRENT_VERSION = "0.1.0";
+const GITHUB_LATEST_RELEASE_URL =
+  "https://api.github.com/repos/Vlad-Vershinin/poe2_helper/releases/latest";
+
+function compareSemverStrings(current: string, latest: string): boolean {
+  const parse = (raw: string): [number, number, number, string | null] | null => {
+    const clean = raw.trim().replace(/^[vV]/, "").split("+")[0].trim();
+    const dashIdx = clean.indexOf("-");
+    const core = dashIdx >= 0 ? clean.slice(0, dashIdx).trim() : clean;
+    const pre = dashIdx >= 0 ? clean.slice(dashIdx + 1).trim() || null : null;
+    const parts = core.split(".");
+    if (parts.length < 2 || parts.length > 3) return null;
+    const major = Number(parts[0]);
+    const minor = Number(parts[1]);
+    const patch = parts.length === 3 ? Number(parts[2]) : 0;
+    if (!Number.isInteger(major) || !Number.isInteger(minor) || !Number.isInteger(patch)) {
+      return null;
+    }
+    return [major, minor, patch, pre];
+  };
+  const c = parse(current);
+  const l = parse(latest);
+  if (!c || !l) return false;
+  for (let i = 0; i < 3; i++) {
+    if (l[i] !== c[i]) return (l[i] as number) > (c[i] as number);
+  }
+  if (c[3] && !l[3]) return true;
+  if (!c[3] && l[3]) return false;
+  if (c[3] && l[3]) return l[3] > c[3];
+  return false;
+}
+
+export async function checkForUpdate(): Promise<UpdateInfo> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateInfo>("check_for_update_cmd");
+  }
+  const resp = await fetch(GITHUB_LATEST_RELEASE_URL, {
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!resp.ok) {
+    throw new Error(`GitHub API вернул статус ${resp.status}.`);
+  }
+  const data = (await resp.json()) as {
+    tag_name: string;
+    name?: string | null;
+    body?: string | null;
+    html_url: string;
+    published_at?: string | null;
+    draft?: boolean;
+    assets?: Array<{
+      name: string;
+      size: number;
+      browser_download_url: string;
+      digest?: string | null;
+    }>;
+  };
+  const latestVersion = data.tag_name.trim().replace(/^[vV]/, "");
+  const updateAvailable =
+    !data.draft && compareSemverStrings(PREVIEW_CURRENT_VERSION, data.tag_name);
+  const setupAsset =
+    data.assets?.find((a) => a.name.toLowerCase().endsWith("setup.exe")) ??
+    data.assets?.find((a) => a.name.toLowerCase().endsWith(".exe")) ??
+    null;
+  const sha = setupAsset?.digest?.toLowerCase().startsWith("sha256:")
+    ? setupAsset.digest.slice(7).toLowerCase()
+    : null;
+  return {
+    currentVersion: PREVIEW_CURRENT_VERSION,
+    latestVersion,
+    tagName: data.tag_name,
+    releaseName: data.name?.trim() || data.tag_name,
+    releaseNotes: data.body || "",
+    releaseUrl: data.html_url,
+    publishedAt: data.published_at ?? null,
+    updateAvailable,
+    installMode: "dev",
+    assetName: setupAsset?.name ?? null,
+    assetSize: setupAsset?.size ?? null,
+    assetDownloadUrl: setupAsset?.browser_download_url ?? null,
+    assetSha256: sha,
+    canAutoInstall: false,
+  };
+}
+
+export async function installUpdate(info: UpdateInfo): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("install_update_cmd", { info });
+    return;
+  }
+  window.open(info.releaseUrl, "_blank", "noopener,noreferrer");
+}
+
+export async function openReleaseUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_release_url_cmd", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export async function onUpdateProgress(
+  handler: (progress: UpdateProgress) => void
+): Promise<UnlistenFn> {
+  if (isTauriRuntime()) {
+    return listen<UpdateProgress>("poe2:update-progress", (e) => handler(e.payload));
+  }
+  return () => {};
 }
 
 export async function onClipboardWeapon(

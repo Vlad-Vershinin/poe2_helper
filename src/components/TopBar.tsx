@@ -1,4 +1,16 @@
-import { ClipboardPaste, Layers, Minimize2, Pin, PinOff, Scale, Shield, Swords, X } from "lucide-react";
+import {
+  ClipboardPaste,
+  Layers,
+  Minimize2,
+  Pin,
+  PinOff,
+  RefreshCw,
+  Scale,
+  Shield,
+  Swords,
+  X,
+} from "lucide-react";
+import type { UpdateInfo } from "../types/poe2";
 
 export type AppTab = "calculator" | "character" | "compare";
 
@@ -16,6 +28,11 @@ interface TopBarProps {
   hotkey: string;
   onReadClipboard: () => void;
   isTauri: boolean;
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
+  checkingUpdate: boolean;
+  onCheckUpdate: () => void;
+  onOpenUpdateBanner: () => void;
 }
 
 export function TopBar({
@@ -32,6 +49,11 @@ export function TopBar({
   hotkey,
   onReadClipboard,
   isTauri,
+  appVersion,
+  updateInfo,
+  checkingUpdate,
+  onCheckUpdate,
+  onOpenUpdateBanner,
 }: TopBarProps) {
   return (
     <header
@@ -56,6 +78,27 @@ export function TopBar({
             </svg>
           </div>
           <span className="brand-title">PoE2 DPS</span>
+          {updateInfo?.updateAvailable ? (
+            <button
+              type="button"
+              className="version-pill has-update tabular"
+              onClick={onOpenUpdateBanner}
+              title={`Доступно обновление v${updateInfo.latestVersion} — нажми, чтобы открыть`}
+            >
+              ↑ v{updateInfo.latestVersion}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="version-pill tabular"
+              onClick={onCheckUpdate}
+              disabled={checkingUpdate}
+              title="Проверить обновления на GitHub"
+            >
+              {checkingUpdate && <RefreshCw size={10} className="spin" aria-hidden="true" />}
+              v{appVersion}
+            </button>
+          )}
         </div>
 
         <nav className="nav-tabs" aria-label="Режимы работы">

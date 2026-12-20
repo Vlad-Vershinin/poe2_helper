@@ -193,6 +193,31 @@ export interface AppSettings {
   compactMode?: boolean;
   overlayMode?: boolean;
   hotkey?: string;
+  appVersion?: string;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string | null;
+  updateAvailable: boolean;
+  installMode: "installer" | "portable" | "dev" | string;
+  assetName: string | null;
+  assetSize: number | null;
+  assetDownloadUrl: string | null;
+  assetSha256: string | null;
+  canAutoInstall: boolean;
+}
+
+export interface UpdateProgress {
+  stage: "downloading" | "verifying" | "installing" | string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
 }
 
 // ---------- Жезлы / Скипетры / Армия скелетов ----------

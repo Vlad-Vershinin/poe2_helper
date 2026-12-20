@@ -2,6 +2,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod poe2;
 pub mod storage;
+pub mod updater;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -91,6 +92,9 @@ pub fn run() {
             commands::build_weapon_trade_url_cmd,
             commands::build_gear_trade_url_cmd,
             commands::open_trade_url_cmd,
+            commands::check_for_update_cmd,
+            commands::install_update_cmd,
+            commands::open_release_url_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
