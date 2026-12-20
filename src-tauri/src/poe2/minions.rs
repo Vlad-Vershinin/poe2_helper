@@ -424,7 +424,7 @@ pub fn compare_caster_weapons(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::poe2::models::CasterWeaponStats;
+    use crate::poe2::models::{CasterWeaponStats, DamageRange};
 
     #[test]
     fn skeleton_army_scales_with_minion_levels_and_presence_mods() {
