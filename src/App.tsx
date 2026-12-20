@@ -229,7 +229,7 @@ export function App() {
   const [overlayMode, setOverlayModeState] = useState(false);
   const [overlayTipDismissed, setOverlayTipDismissed] = useState(false);
   const [hotkey, setHotkey] = useState("Alt+D");
-  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [appVersion, setAppVersion] = useState("0.2.0");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateBannerOpen, setUpdateBannerOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);

@@ -1,6 +1,6 @@
 [package]
 name = "poe2_helper"
-version = "0.1.0"
+version = "0.2.0"
 description = "Compact Path of Exile 2 weapon DPS calculator, upgrade simulator, and comparator"
 authors = ["Vlad"]
 edition = "2021"
