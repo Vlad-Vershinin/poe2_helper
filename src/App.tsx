@@ -46,6 +46,15 @@ import { CompareView } from "./components/CompareView";
 import { CharacterView, slotLabelRu } from "./components/CharacterView";
 import { MiniHudView } from "./components/MiniHudView";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { WhatsNewModal } from "./components/WhatsNewModal";
+import {
+  LAST_SEEN_VERSION_KEY,
+  clearPendingReleaseNotes,
+  getEntriesForUpdate,
+  isNewerSemver,
+  savePendingReleaseNotes,
+  type ChangelogEntry,
+} from "./lib/changelog";
 import type {
   ArmorRuneSpec,
   CharacterConfig,
@@ -70,6 +79,20 @@ import type {
 
 const SKELETON_INPUT_KEY = "poe2_dps_forge_skeleton_input_v1";
 const SKIPPED_UPDATE_KEY = "poe2_dps_forge_skipped_update_v1";
+
+// Фиксируем наличие прошлых данных синхронно при загрузке модуля,
+// до того как эффект сохранения запишет SKELETON_INPUT_KEY в localStorage.
+const HAD_PRIOR_LOCAL_STATE_AT_BOOT = (() => {
+  try {
+    return (
+      localStorage.getItem(SKELETON_INPUT_KEY) !== null ||
+      localStorage.getItem(SKIPPED_UPDATE_KEY) !== null ||
+      localStorage.getItem("poe2_dps_forge_profile_v1") !== null
+    );
+  } catch {
+    return false;
+  }
+})();
 
 function loadInitialSkeletonInput(): SkeletonArmyInput {
   const fallback: SkeletonArmyInput = {
@@ -229,7 +252,13 @@ export function App() {
   const [overlayMode, setOverlayModeState] = useState(false);
   const [overlayTipDismissed, setOverlayTipDismissed] = useState(false);
   const [hotkey, setHotkey] = useState("Alt+D");
-  const [appVersion, setAppVersion] = useState("0.2.0");
+  const [appVersion, setAppVersion] = useState("0.2.1");
+  const [whatsNew, setWhatsNew] = useState<{
+    currentVersion: string;
+    previousVersion: string | null;
+    entries: ChangelogEntry[];
+  } | null>(null);
+  const whatsNewCheckedRef = useRef(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateBannerOpen, setUpdateBannerOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -334,7 +363,36 @@ export function App() {
       setCompactModeState(settings.compactMode ?? false);
       setOverlayModeState(settings.overlayMode ?? false);
       setHotkey(settings.hotkey ?? "Alt+D");
-      if (settings.appVersion) setAppVersion(settings.appVersion);
+      const resolvedVersion = settings.appVersion || "0.2.1";
+      setAppVersion(resolvedVersion);
+      if (!whatsNewCheckedRef.current) {
+        whatsNewCheckedRef.current = true;
+        try {
+          const lastSeen = localStorage.getItem(LAST_SEEN_VERSION_KEY);
+          if (lastSeen === null) {
+            if (HAD_PRIOR_LOCAL_STATE_AT_BOOT) {
+              setWhatsNew({
+                currentVersion: resolvedVersion,
+                previousVersion: null,
+                entries: getEntriesForUpdate(resolvedVersion, null),
+              });
+            } else {
+              // Чистая первая установка — просто запоминаем версию, окно изменений не показываем.
+              localStorage.setItem(LAST_SEEN_VERSION_KEY, resolvedVersion);
+            }
+          } else if (isNewerSemver(lastSeen, resolvedVersion)) {
+            setWhatsNew({
+              currentVersion: resolvedVersion,
+              previousVersion: lastSeen,
+              entries: getEntriesForUpdate(resolvedVersion, lastSeen),
+            });
+          } else if (lastSeen !== resolvedVersion) {
+            localStorage.setItem(LAST_SEEN_VERSION_KEY, resolvedVersion);
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
       setRunes(runeList);
       runesRef.current = runeList;
       setArmorRunes(armorRuneList);
@@ -392,6 +450,11 @@ export function App() {
     setUpdateError(null);
     setUpdateProgress(null);
     try {
+      savePendingReleaseNotes({
+        version: updateInfo.latestVersion,
+        notes: updateInfo.releaseNotes,
+        releaseUrl: updateInfo.releaseUrl,
+      });
       await installUpdate(updateInfo);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -463,21 +526,41 @@ export function App() {
     };
   }, [activeStats, skeletonInput, charTotals.spirit]);
 
-  // В режиме оверлея без рамки клавиша `Esc` мгновенно скрывает окно обратно в игру.
+  const handleCloseWhatsNew = useCallback(() => {
+    setWhatsNew((prev) => {
+      if (prev) {
+        try {
+          localStorage.setItem(LAST_SEEN_VERSION_KEY, prev.currentVersion);
+        } catch {
+          // ignore storage errors
+        }
+        clearPendingReleaseNotes();
+      }
+      return null;
+    });
+  }, []);
+
+  // `Esc` закрывает окно «Что нового»; в режиме оверлея — скрывает окно обратно в игру.
   useEffect(() => {
-    if (!overlayMode) return;
+    if (!overlayMode && !whatsNew) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (whatsNew) {
+        handleCloseWhatsNew();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
         target.blur();
         return;
       }
-      void hideWindow();
+      if (overlayMode) {
+        void hideWindow();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [overlayMode]);
+  }, [overlayMode, whatsNew, handleCloseWhatsNew]);
 
   const persistProfile = useCallback(
     async (next: CharacterProfile) => {
@@ -895,7 +978,23 @@ export function App() {
             if (gearCandidate) void handleOpenGearTrade(gearCandidate);
           }}
         />
-        {toast && (
+        {whatsNew && (
+        <WhatsNewModal
+          currentVersion={whatsNew.currentVersion}
+          previousVersion={whatsNew.previousVersion}
+          entries={whatsNew.entries}
+          onOpenRelease={() => {
+            void openReleaseUrl(
+              `https://github.com/Vlad-Vershinin/poe2_helper/releases/tag/v${whatsNew.currentVersion}`
+            ).catch((err) => {
+              showToast(err instanceof Error ? err.message : String(err), "error");
+            });
+          }}
+          onClose={handleCloseWhatsNew}
+        />
+      )}
+
+      {toast && (
           <div className={`toast ${toast.kind}`} role="status" aria-live="polite">
             {toast.message}
           </div>
@@ -1178,6 +1277,22 @@ export function App() {
           />
         )}
       </main>
+
+      {whatsNew && (
+        <WhatsNewModal
+          currentVersion={whatsNew.currentVersion}
+          previousVersion={whatsNew.previousVersion}
+          entries={whatsNew.entries}
+          onOpenRelease={() => {
+            void openReleaseUrl(
+              `https://github.com/Vlad-Vershinin/poe2_helper/releases/tag/v${whatsNew.currentVersion}`
+            ).catch((err) => {
+              showToast(err instanceof Error ? err.message : String(err), "error");
+            });
+          }}
+          onClose={handleCloseWhatsNew}
+        />
+      )}
 
       {toast && (
         <div className={`toast ${toast.kind}`} role="status" aria-live="polite">

@@ -1883,6 +1883,126 @@ textarea:focus-visible {
   animation: spin 0.9s linear infinite;
 }
 
+/* Post-Update "What's New" Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(5, 5, 7, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.whats-new-modal {
+  width: 100%;
+  max-width: 500px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--accent-sim-line);
+  background: var(--bg-forge);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.whats-new-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: linear-gradient(180deg, rgba(240, 202, 114, 0.08), transparent);
+}
+
+.whats-new-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.whats-new-icon {
+  color: var(--accent-sim);
+  flex-shrink: 0;
+}
+
+.whats-new-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.whats-new-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.whats-new-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.whats-new-entry + .whats-new-entry {
+  padding-top: 12px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.whats-new-entry-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.whats-new-entry-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-sim);
+}
+
+.whats-new-entry-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.whats-new-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.whats-new-list li::marker {
+  color: var(--accent-sim);
+}
+
+.whats-new-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-subtle);
+  background: rgba(9, 9, 11, 0.45);
+}
+
 /* Responsive (down to 440px compact overlay) */
 @media (max-width: 860px) {
   .diptych,

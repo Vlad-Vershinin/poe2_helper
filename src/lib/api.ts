@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { isNewerSemver } from "./changelog";
 import type {
   AffixCounts,
   AppSettings,
@@ -260,41 +261,13 @@ export async function getAppSettings(): Promise<AppSettings> {
     compactMode: false,
     overlayMode: false,
     hotkey: "Alt+D",
-    appVersion: "0.2.0",
+    appVersion: "0.2.1",
   };
 }
 
-const PREVIEW_CURRENT_VERSION = "0.2.0";
+const PREVIEW_CURRENT_VERSION = "0.2.1";
 const GITHUB_LATEST_RELEASE_URL =
   "https://api.github.com/repos/Vlad-Vershinin/poe2_helper/releases/latest";
-
-function compareSemverStrings(current: string, latest: string): boolean {
-  const parse = (raw: string): [number, number, number, string | null] | null => {
-    const clean = raw.trim().replace(/^[vV]/, "").split("+")[0].trim();
-    const dashIdx = clean.indexOf("-");
-    const core = dashIdx >= 0 ? clean.slice(0, dashIdx).trim() : clean;
-    const pre = dashIdx >= 0 ? clean.slice(dashIdx + 1).trim() || null : null;
-    const parts = core.split(".");
-    if (parts.length < 2 || parts.length > 3) return null;
-    const major = Number(parts[0]);
-    const minor = Number(parts[1]);
-    const patch = parts.length === 3 ? Number(parts[2]) : 0;
-    if (!Number.isInteger(major) || !Number.isInteger(minor) || !Number.isInteger(patch)) {
-      return null;
-    }
-    return [major, minor, patch, pre];
-  };
-  const c = parse(current);
-  const l = parse(latest);
-  if (!c || !l) return false;
-  for (let i = 0; i < 3; i++) {
-    if (l[i] !== c[i]) return (l[i] as number) > (c[i] as number);
-  }
-  if (c[3] && !l[3]) return true;
-  if (!c[3] && l[3]) return false;
-  if (c[3] && l[3]) return l[3] > c[3];
-  return false;
-}
 
 export async function checkForUpdate(): Promise<UpdateInfo> {
   if (isTauriRuntime()) {
@@ -322,7 +295,7 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
   };
   const latestVersion = data.tag_name.trim().replace(/^[vV]/, "");
   const updateAvailable =
-    !data.draft && compareSemverStrings(PREVIEW_CURRENT_VERSION, data.tag_name);
+    !data.draft && isNewerSemver(PREVIEW_CURRENT_VERSION, data.tag_name);
   const setupAsset =
     data.assets?.find((a) => a.name.toLowerCase().endsWith("setup.exe")) ??
     data.assets?.find((a) => a.name.toLowerCase().endsWith(".exe")) ??

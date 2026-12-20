@@ -238,7 +238,7 @@ fn emit_progress(app: &AppHandle, stage: &str, downloaded: u64, total: u64, perc
 pub async fn check_for_update() -> Result<UpdateInfo, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent(format!("poe2-dps-forge/{CURRENT_VERSION}"))
+        .user_agent(format!("poe2-helper/{CURRENT_VERSION}"))
         .build()
         .map_err(|e| format!("Не удалось инициализировать HTTP-клиент: {e}"))?;
 
@@ -379,7 +379,7 @@ pub async fn download_and_install_update(app: &AppHandle, info: &UpdateInfo) -> 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
-        .user_agent(format!("poe2-dps-forge/{CURRENT_VERSION}"))
+        .user_agent(format!("poe2-helper/{CURRENT_VERSION}"))
         .build()
         .map_err(|e| format!("Не удалось создать HTTP-клиент для загрузки: {e}"))?;
 

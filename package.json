@@ -1,7 +1,7 @@
 {
-  "name": "poe2-dps-forge",
+  "name": "poe2-helper",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "scripts": {
     "dev": "vite",

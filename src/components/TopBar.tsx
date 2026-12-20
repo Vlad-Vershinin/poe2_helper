@@ -77,7 +77,7 @@ export function TopBar({
               />
             </svg>
           </div>
-          <span className="brand-title">PoE2 DPS</span>
+          <span className="brand-title">PoE2 Helper</span>
           {updateInfo?.updateAvailable ? (
             <button
               type="button"
