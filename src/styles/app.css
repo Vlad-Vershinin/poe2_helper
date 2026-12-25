@@ -2003,6 +2003,117 @@ textarea:focus-visible {
   background: rgba(9, 9, 11, 0.45);
 }
 
+/* Caster Mode Switch (Spell Mage <-> Minions) & Spell Selector */
+.caster-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.caster-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--line-subtle);
+}
+
+.caster-mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.caster-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.caster-mode-btn.active {
+  background: var(--accent-sim-soft);
+  color: var(--accent-sim);
+  box-shadow: inset 0 0 0 1px var(--accent-sim-line);
+}
+
+.element-pill-row,
+.spell-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.element-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.element-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+}
+
+.element-pill.active {
+  color: var(--text-primary);
+  background: var(--bg-control-hover);
+  border-color: var(--accent-sim-line);
+}
+
+.num-readonly {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.spell-mismatch-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(232, 196, 94, 0.35);
+  background: rgba(232, 196, 94, 0.08);
+  color: var(--warning);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.spell-mismatch-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
 /* Responsive (down to 440px compact overlay) */
 @media (max-width: 860px) {
   .diptych,

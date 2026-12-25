@@ -34,10 +34,21 @@ export interface CasterWeaponStats {
   incColdDamagePct: number;
   incLightningDamagePct: number;
   incChaosDamagePct: number;
+  incPhysSpellDamagePct?: number;
   incCastSpeedPct: number;
   incSpellCritChancePct: number;
+  spellCritDamageBonusPct?: number;
   spellSkillLevels: number;
+  coldSkillLevels?: number;
+  fireSkillLevels?: number;
+  lightningSkillLevels?: number;
+  chaosSkillLevels?: number;
+  physSkillLevels?: number;
   extraDamagePct: number;
+  extraFirePct?: number;
+  extraColdPct?: number;
+  extraLightningPct?: number;
+  extraChaosPct?: number;
   flatMana: number;
   minionSkillLevels: number;
   minionIncDamagePct: number;
@@ -294,6 +305,74 @@ export interface CasterWeaponComparison {
   deltaSpellLevels: number;
   deltaSpellDamagePct: number;
   deltaCastSpeedPct: number;
+  verdict: ComparisonVerdict;
+}
+
+// ---------- Посохи / Жезлы заклинателей (Чары) ----------
+
+export type CasterMode = "spell" | "minions";
+
+export type SpellElement = "cold" | "fire" | "lightning" | "chaos" | "physical";
+
+export interface SpellCatalogEntry {
+  id: string;
+  label: string;
+  element: SpellElement;
+  role: string;
+  baseCastTime: number;
+  baseCrit: number;
+  baseHitLvl1: number;
+}
+
+export interface SpellDpsInput {
+  spellId: string;
+  element: SpellElement;
+  gemLevel: number;
+  treeIncDamagePct: number;
+  treeCastSpeedPct: number;
+  treeCritChancePct: number;
+  treeCritBonusPct: number;
+  extraSpellLevels: number;
+  customBaseHit: number;
+  customCastTime: number;
+  customCritChance: number;
+}
+
+export interface SpellDpsResult {
+  spellLabel: string;
+  element: SpellElement;
+  effectiveGemLevel: number;
+  totalDps: number;
+  hitDpsNoCrit: number;
+  avgHit: number;
+  castsPerSecond: number;
+  critChance: number;
+  critDamageBonusPct: number;
+  physDps: number;
+  fireDps: number;
+  coldDps: number;
+  lightningDps: number;
+  chaosDps: number;
+  weaponAppliedLevels: number;
+  weaponAppliedIncDmgPct: number;
+  weaponExtraDmgPct: number;
+  weaponCastSpeedPct: number;
+  weaponDpsGainPct: number;
+  ignoredModNotes: string[];
+}
+
+export interface SpellWeaponComparison {
+  current: SpellDpsResult;
+  candidate: SpellDpsResult;
+  deltaDps: number;
+  deltaDpsPct: number;
+  deltaAvgHit: number;
+  deltaCastsPerSec: number;
+  deltaCritChance: number;
+  deltaAppliedLevels: number;
+  deltaAppliedIncDmgPct: number;
+  deltaExtraDmgPct: number;
+  deltaMana: number;
   verdict: ComparisonVerdict;
 }
 

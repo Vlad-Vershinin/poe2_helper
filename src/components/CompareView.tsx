@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, ClipboardPaste, Sparkles } from "lucide-react";
-import { compareCasterWeapons, compareWeapons, simulateUpgrade } from "../lib/api";
+import { ArrowLeftRight, ClipboardPaste, Skull, Sparkles } from "lucide-react";
+import {
+  compareCasterWeapons,
+  compareSpellWeapons,
+  compareWeapons,
+  simulateUpgrade,
+} from "../lib/api";
 import {
   deltaClass,
   fmtDps,
@@ -10,9 +15,12 @@ import {
   rarityColor,
 } from "../lib/format";
 import type {
+  CasterMode,
   CasterWeaponComparison,
   SkeletonArmyInput,
   SocketableSpec,
+  SpellDpsInput,
+  SpellWeaponComparison,
   WeaponComparison,
   WeaponStats,
 } from "../types/poe2";
@@ -22,6 +30,9 @@ interface CompareViewProps {
   candidate: WeaponStats | null;
   activeWeapon: WeaponStats | null;
   runes: SocketableSpec[];
+  casterMode: CasterMode;
+  onCasterModeChange: (mode: CasterMode) => void;
+  spellInput: SpellDpsInput;
   skeletonInput: SkeletonArmyInput;
   onSwap: () => void;
   onPasteToSlot: (slot: "current" | "candidate") => void;
@@ -147,6 +158,9 @@ export function CompareView({
   candidate,
   activeWeapon,
   runes,
+  casterMode,
+  onCasterModeChange,
+  spellInput,
   skeletonInput,
   onSwap,
   onPasteToSlot,
@@ -156,6 +170,7 @@ export function CompareView({
   const [fairMode, setFairMode] = useState(false);
   const [comparison, setComparison] = useState<WeaponComparison | null>(null);
   const [casterComparison, setCasterComparison] = useState<CasterWeaponComparison | null>(null);
+  const [spellComparison, setSpellComparison] = useState<SpellWeaponComparison | null>(null);
   const [slotADps, setSlotADps] = useState<number | null>(null);
   const [slotBDps, setSlotBDps] = useState<number | null>(null);
 
@@ -171,22 +186,36 @@ export function CompareView({
       if (!current && !candidate) {
         setComparison(null);
         setCasterComparison(null);
+        setSpellComparison(null);
         setSlotADps(null);
         setSlotBDps(null);
         return;
       }
 
       if (isCasterPair && current && candidate) {
-        const res = await compareCasterWeapons(current, candidate, skeletonInput);
-        if (!cancelled) {
-          setComparison(null);
-          setCasterComparison(res);
-          setSlotADps(res.currentArmy.totalDps);
-          setSlotBDps(res.candidateArmy.totalDps);
+        if (casterMode === "spell") {
+          const res = await compareSpellWeapons(current, candidate, spellInput);
+          if (!cancelled) {
+            setComparison(null);
+            setCasterComparison(null);
+            setSpellComparison(res);
+            setSlotADps(res.current.totalDps);
+            setSlotBDps(res.candidate.totalDps);
+          }
+        } else {
+          const res = await compareCasterWeapons(current, candidate, skeletonInput);
+          if (!cancelled) {
+            setComparison(null);
+            setSpellComparison(null);
+            setCasterComparison(res);
+            setSlotADps(res.currentArmy.totalDps);
+            setSlotBDps(res.candidateArmy.totalDps);
+          }
         }
         return;
       }
       setCasterComparison(null);
+      setSpellComparison(null);
 
       const prepare = async (weapon: WeaponStats): Promise<WeaponStats> => {
         if (!fairMode || runes.length === 0) return weapon;
@@ -226,9 +255,9 @@ export function CompareView({
     return () => {
       cancelled = true;
     };
-  }, [current, candidate, fairMode, runes, isCasterPair, skeletonInput]);
+  }, [current, candidate, fairMode, runes, isCasterPair, casterMode, spellInput, skeletonInput]);
 
-  const activeVerdict = casterComparison?.verdict ?? comparison?.verdict;
+  const activeVerdict = spellComparison?.verdict ?? casterComparison?.verdict ?? comparison?.verdict;
   const verdictText =
     activeVerdict === "upgrade"
       ? "Апгрейд"
@@ -236,7 +265,88 @@ export function CompareView({
       ? "Хуже текущего"
       : "Примерно равно";
 
-  const rows = casterComparison
+  const relPct = (a: number, delta: number) =>
+    a > 0 ? (delta / a) * 100 : delta > 0 ? 100 : delta < 0 ? -100 : 0;
+
+  const rows = spellComparison
+    ? [
+        {
+          label: `DPS (${spellComparison.current.spellLabel})`,
+          a: spellComparison.current.totalDps,
+          b: spellComparison.candidate.totalDps,
+          delta: spellComparison.deltaDps,
+          pct: spellComparison.deltaDpsPct,
+          fmt: fmtDps,
+          color: "var(--accent-sim)",
+        },
+        {
+          label: "Средний удар",
+          a: spellComparison.current.avgHit,
+          b: spellComparison.candidate.avgHit,
+          delta: spellComparison.deltaAvgHit,
+          pct: relPct(spellComparison.current.avgHit, spellComparison.deltaAvgHit),
+          fmt: fmtDps,
+          color: "var(--dmg-cold)",
+        },
+        {
+          label: "Кастов в секунду",
+          a: spellComparison.current.castsPerSecond,
+          b: spellComparison.candidate.castsPerSecond,
+          delta: spellComparison.deltaCastsPerSec,
+          pct: relPct(spellComparison.current.castsPerSecond, spellComparison.deltaCastsPerSec),
+          fmt: (v: number) => fmtNum(v, 2),
+          color: "var(--dmg-lightning)",
+        },
+        {
+          label: "Шанс крита",
+          a: spellComparison.current.critChance,
+          b: spellComparison.candidate.critChance,
+          delta: spellComparison.deltaCritChance,
+          pct: relPct(spellComparison.current.critChance, spellComparison.deltaCritChance),
+          fmt: (v: number) => `${fmtNum(v, 1)}%`,
+          color: "var(--dmg-chaos)",
+        },
+        {
+          label: "+Ур. к умению",
+          a: spellComparison.current.weaponAppliedLevels,
+          b: spellComparison.candidate.weaponAppliedLevels,
+          delta: spellComparison.deltaAppliedLevels,
+          pct: relPct(spellComparison.current.weaponAppliedLevels, spellComparison.deltaAppliedLevels),
+          fmt: (v: number) => `+${Math.round(v)}`,
+          color: "var(--accent-sim)",
+        },
+        {
+          label: "Урон чар / стихии",
+          a: spellComparison.current.weaponAppliedIncDmgPct,
+          b: spellComparison.candidate.weaponAppliedIncDmgPct,
+          delta: spellComparison.deltaAppliedIncDmgPct,
+          pct: relPct(
+            spellComparison.current.weaponAppliedIncDmgPct,
+            spellComparison.deltaAppliedIncDmgPct
+          ),
+          fmt: (v: number) => `+${Math.round(v)}%`,
+          color: "var(--dmg-fire)",
+        },
+        {
+          label: "Доп. урон (Extra)",
+          a: spellComparison.current.weaponExtraDmgPct,
+          b: spellComparison.candidate.weaponExtraDmgPct,
+          delta: spellComparison.deltaExtraDmgPct,
+          pct: relPct(spellComparison.current.weaponExtraDmgPct, spellComparison.deltaExtraDmgPct),
+          fmt: (v: number) => `+${Math.round(v)}%`,
+          color: "var(--dmg-cold)",
+        },
+        {
+          label: "Мана",
+          a: current?.caster?.flatMana ?? 0,
+          b: candidate?.caster?.flatMana ?? 0,
+          delta: spellComparison.deltaMana,
+          pct: relPct(current?.caster?.flatMana ?? 0, spellComparison.deltaMana),
+          fmt: (v: number) => `+${Math.round(v)}`,
+          color: "var(--dmg-cold)",
+        },
+      ]
+    : casterComparison
     ? [
         {
           label: "DPS скелетов",
@@ -431,18 +541,28 @@ export function CompareView({
         />
       </div>
 
-      {casterComparison || comparison ? (
+      {spellComparison || casterComparison || comparison ? (
         <>
           <section className="verdict-row" aria-label="Результат сравнения">
             <div>
               <h2 className={`verdict-title tabular ${activeVerdict}`}>
                 {verdictText}:{" "}
-                {casterComparison
+                {spellComparison
+                  ? fmtSignedPct(spellComparison.deltaDpsPct)
+                  : casterComparison
                   ? fmtSignedPct(casterComparison.deltaArmyPct)
                   : fmtSignedPct(comparison!.deltaTotalPct)}
               </h2>
               <div className="text-muted tabular" style={{ fontSize: 12.5, marginTop: 2 }}>
-                {casterComparison ? (
+                {spellComparison ? (
+                  <>
+                    {spellComparison.current.spellLabel}: {fmtSignedDps(spellComparison.deltaDps)} DPS ·
+                    Ур. {spellComparison.deltaAppliedLevels >= 0 ? "+" : ""}
+                    {spellComparison.deltaAppliedLevels} · Урон{" "}
+                    {spellComparison.deltaAppliedIncDmgPct >= 0 ? "+" : ""}
+                    {Math.round(spellComparison.deltaAppliedIncDmgPct)}%
+                  </>
+                ) : casterComparison ? (
                   <>
                     Армия скелетов: {fmtSignedDps(casterComparison.deltaArmyDps)} DPS · Дух{" "}
                     {casterComparison.deltaSpirit >= 0 ? "+" : ""}
@@ -460,7 +580,30 @@ export function CompareView({
               </div>
             </div>
 
-            {!casterComparison && (
+            {isCasterPair ? (
+              <div className="caster-mode-switch" role="tablist" aria-label="Режим сравнения">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={casterMode === "spell"}
+                  className={`caster-mode-btn ${casterMode === "spell" ? "active" : ""}`}
+                  onClick={() => onCasterModeChange("spell")}
+                >
+                  <Sparkles size={12} />
+                  Чары
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={casterMode === "minions"}
+                  className={`caster-mode-btn ${casterMode === "minions" ? "active" : ""}`}
+                  onClick={() => onCasterModeChange("minions")}
+                >
+                  <Skull size={12} />
+                  Скелеты
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
                 className={`btn ${fairMode ? "btn-active" : ""}`}

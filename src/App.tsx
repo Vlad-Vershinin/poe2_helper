@@ -7,14 +7,17 @@ import {
   calculateDps,
   calculateDpsWithGear,
   calculateSkeletonArmyDps,
+  calculateSpellDps,
   checkForUpdate,
   defaultCharacterProfile,
+  detectPreferredCasterMode,
   emptyWeaponStats,
   getAppSettings,
   getArmorRuneCatalog,
   getCharacterProfile,
   getRuneCatalog,
   getSkeletonCatalog,
+  getSpellCatalog,
   hideWindow,
   installUpdate,
   isTauriRuntime,
@@ -57,6 +60,7 @@ import {
 } from "./lib/changelog";
 import type {
   ArmorRuneSpec,
+  CasterMode,
   CharacterConfig,
   CharacterProfile,
   CharacterTotals,
@@ -69,6 +73,9 @@ import type {
   SkeletonArmyInput,
   SkeletonCatalogEntry,
   SocketableSpec,
+  SpellCatalogEntry,
+  SpellDpsInput,
+  SpellDpsResult,
   UpdateInfo,
   UpdateProgress,
   UpgradeSimulationInput,
@@ -78,6 +85,7 @@ import type {
 } from "./types/poe2";
 
 const SKELETON_INPUT_KEY = "poe2_dps_forge_skeleton_input_v1";
+const SPELL_INPUT_KEY = "poe2_helper_spell_input_v1";
 const SKIPPED_UPDATE_KEY = "poe2_dps_forge_skipped_update_v1";
 
 // Фиксируем наличие прошлых данных синхронно при загрузке модуля,
@@ -110,6 +118,29 @@ function loadInitialSkeletonInput(): SkeletonArmyInput {
   try {
     const raw = localStorage.getItem(SKELETON_INPUT_KEY);
     if (raw) return { ...fallback, ...(JSON.parse(raw) as Partial<SkeletonArmyInput>) };
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function loadInitialSpellInput(): SpellDpsInput {
+  const fallback: SpellDpsInput = {
+    spellId: "frostbolt",
+    element: "cold",
+    gemLevel: 12,
+    treeIncDamagePct: 100,
+    treeCastSpeedPct: 15,
+    treeCritChancePct: 0,
+    treeCritBonusPct: 0,
+    extraSpellLevels: 0,
+    customBaseHit: 150,
+    customCastTime: 0.85,
+    customCritChance: 9,
+  };
+  try {
+    const raw = localStorage.getItem(SPELL_INPUT_KEY);
+    if (raw) return { ...fallback, ...(JSON.parse(raw) as Partial<SpellDpsInput>) };
   } catch {
     // ignore storage errors
   }
@@ -245,6 +276,10 @@ export function App() {
   const [skeletonCatalog, setSkeletonCatalog] = useState<SkeletonCatalogEntry[]>([]);
   const [skeletonInput, setSkeletonInput] = useState<SkeletonArmyInput>(loadInitialSkeletonInput);
   const [skeletonResult, setSkeletonResult] = useState<SkeletonArmyDpsResult | null>(null);
+  const [casterMode, setCasterMode] = useState<CasterMode>("spell");
+  const [spellCatalog, setSpellCatalog] = useState<SpellCatalogEntry[]>([]);
+  const [spellInput, setSpellInput] = useState<SpellDpsInput>(loadInitialSpellInput);
+  const [spellResult, setSpellResult] = useState<SpellDpsResult | null>(null);
 
   const [watchEnabled, setWatchEnabled] = useState(isTauri);
   const [alwaysOnTopState, setAlwaysOnTopState] = useState(false);
@@ -331,6 +366,9 @@ export function App() {
     (stats: WeaponStats, dps: DpsBreakdown, nextRaw?: string, addToHistory = true) => {
       setActiveStats(stats);
       setActiveDps(dps);
+      if (stats.kind && stats.kind !== "martial") {
+        setCasterMode(detectPreferredCasterMode(stats));
+      }
       setParseError(null);
       setFocusedSocketIndex(null);
       if (nextRaw !== undefined) {
@@ -350,13 +388,15 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [settings, runeList, armorRuneList, skelList, savedProfile] = await Promise.all([
-        getAppSettings(),
-        getRuneCatalog(),
-        getArmorRuneCatalog(),
-        getSkeletonCatalog(),
-        getCharacterProfile(),
-      ]);
+      const [settings, runeList, armorRuneList, skelList, spellList, savedProfile] =
+        await Promise.all([
+          getAppSettings(),
+          getRuneCatalog(),
+          getArmorRuneCatalog(),
+          getSkeletonCatalog(),
+          getSpellCatalog(),
+          getCharacterProfile(),
+        ]);
       if (cancelled) return;
       setWatchEnabled(settings.watchEnabled);
       setAlwaysOnTopState(settings.alwaysOnTop);
@@ -397,6 +437,7 @@ export function App() {
       runesRef.current = runeList;
       setArmorRunes(armorRuneList);
       setSkeletonCatalog(skelList);
+      setSpellCatalog(spellList);
       setProfile(savedProfile);
       profileRef.current = savedProfile;
       const totals = await calculateCharacterTotals(savedProfile);
@@ -506,6 +547,31 @@ export function App() {
       // ignore storage errors
     }
   }, [skeletonInput]);
+
+  // Сохраняем выбранное заклинание и базу с дерева локально.
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPELL_INPUT_KEY, JSON.stringify(spellInput));
+    } catch {
+      // ignore storage errors
+    }
+  }, [spellInput]);
+
+  // Пересчёт DPS заклинания, когда активен посох / жезл / скипетр.
+  useEffect(() => {
+    if (!activeStats || !activeStats.kind || activeStats.kind === "martial") {
+      setSpellResult(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const res = await calculateSpellDps(activeStats, spellInput);
+      if (!cancelled) setSpellResult(res);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStats, spellInput]);
 
   // Пересчёт армии скелетов, когда активен жезл / скипетр / посох заклинателя.
   useEffect(() => {
@@ -954,6 +1020,8 @@ export function App() {
           activeDps={activeDps}
           simResult={simResult}
           combinedDps={combinedDps}
+          casterMode={casterMode}
+          spellResult={spellResult}
           armyResult={skeletonResult}
           includeGearInDps={includeGearInDps}
           gearCandidate={gearCandidate}
@@ -1103,6 +1171,12 @@ export function App() {
                 {activeStats.kind && activeStats.kind !== "martial" ? (
                   <CasterMinionForgePanel
                     weapon={activeStats}
+                    mode={casterMode}
+                    onModeChange={setCasterMode}
+                    spellCatalog={spellCatalog}
+                    spellInput={spellInput}
+                    spellResult={spellResult}
+                    onSpellInputChange={setSpellInput}
                     catalog={skeletonCatalog}
                     input={skeletonInput}
                     result={skeletonResult}
@@ -1256,6 +1330,9 @@ export function App() {
             candidate={candidateSlot}
             activeWeapon={activeStats}
             runes={runes}
+            casterMode={casterMode}
+            onCasterModeChange={setCasterMode}
+            spellInput={spellInput}
             skeletonInput={{ ...skeletonInput, gearSpirit: charTotals.spirit }}
             onSwap={() => {
               const prevA = currentSlot;

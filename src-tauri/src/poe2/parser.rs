@@ -717,17 +717,36 @@ fn apply_caster_or_minion_mod(clean: &str, caster: &mut CasterWeaponStats) {
         return;
     }
 
-    if lower.contains("level of all")
-        && (lower.contains("spell skills") || lower.contains("умений чар"))
-        || lower.contains("к уровню всех умений чар")
-        || lower.contains("к уровню всех умений огня")
-        || lower.contains("к уровню всех умений холода")
-        || lower.contains("к уровню всех умений молнии")
-        || lower.contains("к уровню всех умений хаоса")
-        || lower.contains("к уровню всех умений физики")
-    {
-        caster.spell_skill_levels = caster.spell_skill_levels.saturating_add(val.round() as u32);
-        return;
+    let is_skill_level_mod = lower.contains("level of all")
+        || lower.contains("к уровню всех умений")
+        || lower.contains("к уровню всех камней умений");
+
+    if is_skill_level_mod {
+        let lvl = val.round() as u32;
+        if lower.contains("cold") || lower.contains("холод") {
+            caster.cold_skill_levels = caster.cold_skill_levels.saturating_add(lvl);
+            return;
+        }
+        if lower.contains("fire") || lower.contains("огн") {
+            caster.fire_skill_levels = caster.fire_skill_levels.saturating_add(lvl);
+            return;
+        }
+        if lower.contains("lightning") || lower.contains("молни") {
+            caster.lightning_skill_levels = caster.lightning_skill_levels.saturating_add(lvl);
+            return;
+        }
+        if lower.contains("chaos") || lower.contains("хаос") {
+            caster.chaos_skill_levels = caster.chaos_skill_levels.saturating_add(lvl);
+            return;
+        }
+        if lower.contains("physical") || lower.contains("физи") {
+            caster.phys_skill_levels = caster.phys_skill_levels.saturating_add(lvl);
+            return;
+        }
+        if lower.contains("spell skills") || lower.contains("умений чар") {
+            caster.spell_skill_levels = caster.spell_skill_levels.saturating_add(lvl);
+            return;
+        }
     }
 
     // --- 2. Союзники в присутствии и приспешники ---
@@ -859,10 +878,19 @@ fn apply_caster_or_minion_mod(clean: &str, caster: &mut CasterWeaponStats) {
         caster.inc_cast_speed_pct += val;
         return;
     }
+    if (lower.contains("critical damage bonus")
+        || lower.contains("бонус критического урона")
+        || lower.contains("бонуса критического урона")
+        || lower.contains("бонусу крит"))
+        && lower.contains('%')
+    {
+        caster.spell_crit_damage_bonus_pct += val;
+        return;
+    }
     if (lower.contains("critical hit chance for spells")
         || lower.contains("critical strike chance for spells")
         || lower.contains("шанса критического удара чарами")
-        || lower.contains("шанса крит") && lower.contains("чар"))
+        || (lower.contains("шанса крит") && lower.contains("чар")))
         && lower.contains('%')
     {
         caster.inc_spell_crit_chance_pct += val;
@@ -872,6 +900,22 @@ fn apply_caster_or_minion_mod(clean: &str, caster: &mut CasterWeaponStats) {
         && lower.contains('%')
     {
         caster.extra_damage_pct += val;
+        if lower.contains("fire") || lower.contains("огн") {
+            caster.extra_fire_pct += val;
+        } else if lower.contains("cold") || lower.contains("холод") {
+            caster.extra_cold_pct += val;
+        } else if lower.contains("lightning") || lower.contains("молни") {
+            caster.extra_lightning_pct += val;
+        } else if lower.contains("chaos") || lower.contains("хаос") {
+            caster.extra_chaos_pct += val;
+        }
+        return;
+    }
+    if lower.contains("increased spell physical damage")
+        || lower.contains("физического урона от чар")
+        || lower.contains("физического урона чар")
+    {
+        caster.inc_phys_spell_damage_pct += val;
         return;
     }
     if lower.contains("increased spell damage")
@@ -888,19 +932,31 @@ fn apply_caster_or_minion_mod(clean: &str, caster: &mut CasterWeaponStats) {
         caster.inc_ele_damage_pct += val;
         return;
     }
-    if lower.contains("increased fire damage") || lower.contains("увеличение урона от огня") {
+    if lower.contains("increased fire damage")
+        || lower.contains("увеличение урона от огня")
+        || lower.contains("повышение урона от огня")
+    {
         caster.inc_fire_damage_pct += val;
         return;
     }
-    if lower.contains("increased cold damage") || lower.contains("увеличение урона от холода") {
+    if lower.contains("increased cold damage")
+        || lower.contains("увеличение урона от холода")
+        || lower.contains("повышение урона от холода")
+    {
         caster.inc_cold_damage_pct += val;
         return;
     }
-    if lower.contains("increased lightning damage") || lower.contains("увеличение урона от молнии") {
+    if lower.contains("increased lightning damage")
+        || lower.contains("увеличение урона от молнии")
+        || lower.contains("повышение урона от молнии")
+    {
         caster.inc_lightning_damage_pct += val;
         return;
     }
-    if lower.contains("increased chaos damage") || lower.contains("увеличение урона хаосом") {
+    if lower.contains("increased chaos damage")
+        || lower.contains("увеличение урона хаосом")
+        || lower.contains("повышение урона хаосом")
+    {
         caster.inc_chaos_damage_pct += val;
     }
 }
@@ -1221,5 +1277,65 @@ Adds 20 to 35 Physical Damage
         assert_eq!(stats.caster.minion_skill_levels, 3);
         assert_eq!(stats.caster.spell_skill_levels, 2);
         assert!((stats.caster.flat_mana - 65.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_ru_cold_staff_with_element_levels_extra_cold_and_crit_bonus() {
+        let sample = "\
+Класс предмета: Посохи
+Редкость: Редкий
+Ледяной шепот
+Морозный посох
+--------
+Требуется: Уровень 52, 118 Инт
+--------
+Уровень предмета: 64
+--------
+Дарует умение: Осколки льда (Уровень 14)
+--------
+84% повышение урона от холода
+42% увеличение урона от чар
+22% повышение скорости сотворения чар
++3 к уровню всех умений чар холода
+Получите 18% урона в виде дополнительного урона от холода
+35% увеличение бонуса критического урона чар
++82 к максимуму маны
+";
+        let stats = parse_poe2_weapon(sample).expect("should parse RU cold staff");
+        assert_eq!(stats.kind, WeaponKind::Staff);
+        assert_eq!(stats.caster.cold_skill_levels, 3);
+        assert_eq!(stats.caster.spell_skill_levels, 0);
+        assert!((stats.caster.inc_cold_damage_pct - 84.0).abs() < 1e-6);
+        assert!((stats.caster.inc_spell_damage_pct - 42.0).abs() < 1e-6);
+        assert!((stats.caster.inc_cast_speed_pct - 22.0).abs() < 1e-6);
+        assert!((stats.caster.extra_cold_pct - 18.0).abs() < 1e-6);
+        assert!((stats.caster.extra_damage_pct - 18.0).abs() < 1e-6);
+        assert!((stats.caster.spell_crit_damage_bonus_pct - 35.0).abs() < 1e-6);
+        assert!((stats.caster.flat_mana - 82.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_en_lightning_staff_separating_universal_and_element_levels() {
+        let sample = "\
+Item Class: Staves
+Rarity: Rare
+Storm Conduit
+Voltaic Staff
+--------
+Item Level: 75
+--------
++4 to Level of all Lightning Spell Skills
++2 to Level of all Spell Skills
+60% increased Spell Damage
+25% increased Critical Hit Chance for Spells
+Gain 15% of Damage as Extra Cold Damage
+";
+        let stats = parse_poe2_weapon(sample).expect("should parse EN lightning staff");
+        assert_eq!(stats.kind, WeaponKind::Staff);
+        assert_eq!(stats.caster.lightning_skill_levels, 4);
+        assert_eq!(stats.caster.spell_skill_levels, 2);
+        assert!((stats.caster.inc_spell_damage_pct - 60.0).abs() < 1e-6);
+        assert!((stats.caster.inc_spell_crit_chance_pct - 25.0).abs() < 1e-6);
+        assert!((stats.caster.extra_cold_pct - 15.0).abs() < 1e-6);
     }
 }

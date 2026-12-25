@@ -5,6 +5,7 @@ import type {
   AffixCounts,
   AppSettings,
   ArmorRuneSpec,
+  CasterMode,
   CasterWeaponComparison,
   CasterWeaponStats,
   CharacterProfile,
@@ -24,6 +25,11 @@ import type {
   SkeletonDpsRow,
   SkeletonType,
   SocketableSpec,
+  SpellCatalogEntry,
+  SpellDpsInput,
+  SpellDpsResult,
+  SpellElement,
+  SpellWeaponComparison,
   UpdateInfo,
   UpdateProgress,
   UpgradeSimulationInput,
@@ -192,6 +198,73 @@ export async function compareCasterWeapons(
     deltaSpellLevels: cB.spellSkillLevels - cA.spellSkillLevels,
     deltaSpellDamagePct: cB.incSpellDamagePct - cA.incSpellDamagePct,
     deltaCastSpeedPct: cB.incCastSpeedPct - cA.incCastSpeedPct,
+    verdict,
+  };
+}
+
+export function detectPreferredCasterMode(weapon: WeaponStats): CasterMode {
+  if (weapon.kind === "sceptre") return "minions";
+  const c = weapon.caster;
+  if (
+    c &&
+    (c.minionSkillLevels > 0 ||
+      c.minionIncDamagePct > 0 ||
+      c.allyIncDamagePct > 0 ||
+      c.grantsSkeletalWarrior ||
+      c.spirit > 0)
+  ) {
+    return "minions";
+  }
+  return "spell";
+}
+
+export async function getSpellCatalog(): Promise<SpellCatalogEntry[]> {
+  if (isTauriRuntime()) {
+    return invoke<SpellCatalogEntry[]>("get_spell_catalog_cmd");
+  }
+  return PREVIEW_SPELLS;
+}
+
+export async function calculateSpellDps(
+  weapon: WeaponStats,
+  input: SpellDpsInput
+): Promise<SpellDpsResult> {
+  if (isTauriRuntime()) {
+    return invoke<SpellDpsResult>("calculate_spell_dps_cmd", { weapon, input });
+  }
+  return previewCalcSpellDps(weapon, input);
+}
+
+export async function compareSpellWeapons(
+  current: WeaponStats,
+  candidate: WeaponStats,
+  input: SpellDpsInput
+): Promise<SpellWeaponComparison> {
+  if (isTauriRuntime()) {
+    return invoke<SpellWeaponComparison>("compare_spell_weapons_cmd", {
+      current,
+      candidate,
+      input,
+    });
+  }
+  const cur = previewCalcSpellDps(current, input);
+  const cand = previewCalcSpellDps(candidate, input);
+  const deltaDps = cand.totalDps - cur.totalDps;
+  const deltaDpsPct = pctDelta(cur.totalDps, cand.totalDps);
+  const verdict =
+    deltaDpsPct > 0.5 ? "upgrade" : deltaDpsPct < -0.5 ? "downgrade" : "sidegrade";
+  return {
+    current: cur,
+    candidate: cand,
+    deltaDps,
+    deltaDpsPct,
+    deltaAvgHit: cand.avgHit - cur.avgHit,
+    deltaCastsPerSec: cand.castsPerSecond - cur.castsPerSecond,
+    deltaCritChance: cand.critChance - cur.critChance,
+    deltaAppliedLevels: cand.weaponAppliedLevels - cur.weaponAppliedLevels,
+    deltaAppliedIncDmgPct: cand.weaponAppliedIncDmgPct - cur.weaponAppliedIncDmgPct,
+    deltaExtraDmgPct: cand.weaponExtraDmgPct - cur.weaponExtraDmgPct,
+    deltaMana: (candidate.caster?.flatMana ?? 0) - (current.caster?.flatMana ?? 0),
     verdict,
   };
 }
@@ -474,10 +547,21 @@ export function emptyCasterStats(): CasterWeaponStats {
     incColdDamagePct: 0,
     incLightningDamagePct: 0,
     incChaosDamagePct: 0,
+    incPhysSpellDamagePct: 0,
     incCastSpeedPct: 0,
     incSpellCritChancePct: 0,
+    spellCritDamageBonusPct: 0,
     spellSkillLevels: 0,
+    coldSkillLevels: 0,
+    fireSkillLevels: 0,
+    lightningSkillLevels: 0,
+    chaosSkillLevels: 0,
+    physSkillLevels: 0,
     extraDamagePct: 0,
+    extraFirePct: 0,
+    extraColdPct: 0,
+    extraLightningPct: 0,
+    extraChaosPct: 0,
     flatMana: 0,
     minionSkillLevels: 0,
     minionIncDamagePct: 0,
@@ -771,8 +855,14 @@ function previewParseWeapon(raw: string): WeaponStats {
       const val = Number(numM[1].replace(",", "."));
       if (lower.includes("level of all minion skills") || lower.includes("к уровню всех умений приспешников")) {
         caster.minionSkillLevels += Math.round(val);
-      } else if (lower.includes("к уровню всех умений чар") || (lower.includes("level of all") && lower.includes("spell skills"))) {
-        caster.spellSkillLevels += Math.round(val);
+      } else if (lower.includes("level of all") || lower.includes("к уровню всех умений")) {
+        const lvl = Math.round(val);
+        if (lower.includes("cold") || lower.includes("холод")) caster.coldSkillLevels = (caster.coldSkillLevels ?? 0) + lvl;
+        else if (lower.includes("fire") || lower.includes("огн")) caster.fireSkillLevels = (caster.fireSkillLevels ?? 0) + lvl;
+        else if (lower.includes("lightning") || lower.includes("молни")) caster.lightningSkillLevels = (caster.lightningSkillLevels ?? 0) + lvl;
+        else if (lower.includes("chaos") || lower.includes("хаос")) caster.chaosSkillLevels = (caster.chaosSkillLevels ?? 0) + lvl;
+        else if (lower.includes("physical") || lower.includes("физи")) caster.physSkillLevels = (caster.physSkillLevels ?? 0) + lvl;
+        else if (lower.includes("spell skills") || lower.includes("умений чар")) caster.spellSkillLevels += lvl;
       } else if (lower.includes("allies in your presence") || lower.includes("союзники в вашем присутствии")) {
         if (lower.includes("additional") || lower.includes("дополнительн")) {
           const nums = [...clean.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((x) => Number(x[1].replace(",", ".")));
@@ -799,8 +889,28 @@ function previewParseWeapon(raw: string): WeaponStats {
         else if (lower.includes("life") || lower.includes("здоров")) caster.minionIncLifePct += val;
       } else if (lower.includes("cast speed") || lower.includes("скорости сотворения чар")) {
         caster.incCastSpeedPct += val;
+      } else if (lower.includes("critical damage bonus") || lower.includes("бонус критического урона") || lower.includes("бонуса критического урона")) {
+        caster.spellCritDamageBonusPct = (caster.spellCritDamageBonusPct ?? 0) + val;
+      } else if ((lower.includes("critical") || lower.includes("шанса крит")) && (lower.includes("spell") || lower.includes("чар"))) {
+        caster.incSpellCritChancePct += val;
+      } else if ((lower.includes("as extra") || lower.includes("в виде дополнительного урона")) && lower.includes("%")) {
+        caster.extraDamagePct += val;
+        if (lower.includes("fire") || lower.includes("огн")) caster.extraFirePct = (caster.extraFirePct ?? 0) + val;
+        else if (lower.includes("cold") || lower.includes("холод")) caster.extraColdPct = (caster.extraColdPct ?? 0) + val;
+        else if (lower.includes("lightning") || lower.includes("молни")) caster.extraLightningPct = (caster.extraLightningPct ?? 0) + val;
+        else if (lower.includes("chaos") || lower.includes("хаос")) caster.extraChaosPct = (caster.extraChaosPct ?? 0) + val;
       } else if (lower.includes("spell damage") || lower.includes("урона от чар")) {
         caster.incSpellDamagePct += val;
+      } else if (lower.includes("elemental damage") || lower.includes("урона от стихий")) {
+        caster.incEleDamagePct += val;
+      } else if (lower.includes("cold damage") || lower.includes("урона от холода")) {
+        caster.incColdDamagePct += val;
+      } else if (lower.includes("fire damage") || lower.includes("урона от огня")) {
+        caster.incFireDamagePct += val;
+      } else if (lower.includes("lightning damage") || lower.includes("урона от молнии")) {
+        caster.incLightningDamagePct += val;
+      } else if (lower.includes("chaos damage") || lower.includes("урона хаосом")) {
+        caster.incChaosDamagePct += val;
       } else if ((lower.includes("to maximum mana") || lower.includes("к максимуму маны")) && !lower.includes("%")) {
         caster.flatMana += val;
       }
@@ -1311,4 +1421,122 @@ function previewEvaluateGearSwap(
   else if (score > 20) { verdict = "upgrade"; verdictSummary = "Хорошая замена: прибавка к защите и без просадок по резистам."; }
   else if (score < -20) { verdict = "downgrade"; verdictSummary = "Слабее текущего предмета в этом слоте."; }
   return { slot: targetSlot, before, after, delta, alerts, rebalanceHints, weaponDpsImpact, verdict, verdictSummary };
+}
+
+const PREVIEW_SPELLS: SpellCatalogEntry[] = [
+  { id: "frostbolt", label: "Ледяная стрела", element: "cold", role: "Холод · снаряд", baseCastTime: 0.85, baseCrit: 9, baseHitLvl1: 18 },
+  { id: "ice_nova", label: "Кольцо льда", element: "cold", role: "Холод · AoE вокруг", baseCastTime: 0.8, baseCrit: 9, baseHitLvl1: 17.5 },
+  { id: "comet", label: "Комета", element: "cold", role: "Холод · тяжёлый удар", baseCastTime: 1.5, baseCrit: 11, baseHitLvl1: 46 },
+  { id: "eye_of_winter", label: "Око зимы", element: "cold", role: "Холод · залп снарядов", baseCastTime: 0.85, baseCrit: 10, baseHitLvl1: 20 },
+  { id: "frost_bomb", label: "Морозная бомба", element: "cold", role: "Холод · взрыв и срез резиста", baseCastTime: 0.75, baseCrit: 8, baseHitLvl1: 21 },
+  { id: "fireball", label: "Огненный шар", element: "fire", role: "Огонь · снаряд и взрыв", baseCastTime: 0.85, baseCrit: 9, baseHitLvl1: 19 },
+  { id: "ember_fusillade", label: "Залп углей", element: "fire", role: "Огонь · серия снарядов", baseCastTime: 0.7, baseCrit: 9, baseHitLvl1: 16.5 },
+  { id: "flameblast", label: "Пламенный взрыв", element: "fire", role: "Огонь · потоковый AoE", baseCastTime: 1.1, baseCrit: 10, baseHitLvl1: 32 },
+  { id: "spark", label: "Искра", element: "lightning", role: "Молния · быстрые снаряды", baseCastTime: 0.7, baseCrit: 9, baseHitLvl1: 16 },
+  { id: "arc", label: "Дуга", element: "lightning", role: "Молния · цепной разряд", baseCastTime: 0.8, baseCrit: 9, baseHitLvl1: 19.5 },
+  { id: "ball_lightning", label: "Шаровая молния", element: "lightning", role: "Молния · медленная сфера", baseCastTime: 0.85, baseCrit: 8, baseHitLvl1: 18.5 },
+  { id: "essence_drain", label: "Похищение сущности", element: "chaos", role: "Хаос · снаряд + DoT", baseCastTime: 0.75, baseCrit: 7, baseHitLvl1: 17 },
+  { id: "hexblast", label: "Взрыв проклятий", element: "chaos", role: "Хаос · AoE по проклятиям", baseCastTime: 0.85, baseCrit: 9, baseHitLvl1: 23 },
+  { id: "bonestorm", label: "Костяной шторм", element: "physical", role: "Физика · залп шипов", baseCastTime: 0.75, baseCrit: 11, baseHitLvl1: 18.5 },
+];
+
+function previewCalcSpellCore(weapon: WeaponStats, input: SpellDpsInput): SpellDpsResult {
+  const c = weapon.caster ?? emptyCasterStats();
+  const profile = input.spellId === "custom" ? null : PREVIEW_SPELLS.find((p) => p.id === input.spellId) ?? PREVIEW_SPELLS[0];
+  const element: SpellElement = profile ? profile.element : input.element;
+  const spellLabel = profile ? profile.label : "Своё заклинание";
+  const baseCastTime = profile ? profile.baseCastTime : Math.max(0.1, input.customCastTime);
+  const baseCrit = profile ? profile.baseCrit : Math.max(0, Math.min(100, input.customCritChance));
+  const matchLvl =
+    element === "cold"
+      ? c.coldSkillLevels ?? 0
+      : element === "fire"
+      ? c.fireSkillLevels ?? 0
+      : element === "lightning"
+      ? c.lightningSkillLevels ?? 0
+      : element === "chaos"
+      ? c.chaosSkillLevels ?? 0
+      : c.physSkillLevels ?? 0;
+  const weaponAppliedLevels = c.spellSkillLevels + matchLvl;
+  const effectiveGemLevel = Math.max(1, input.gemLevel) + weaponAppliedLevels + input.extraSpellLevels;
+  const baseHit = profile
+    ? profile.baseHitLvl1 * Math.pow(1.15, effectiveGemLevel - 1)
+    : Math.max(0, input.customBaseHit) * Math.pow(1.15, weaponAppliedLevels + input.extraSpellLevels);
+  const ef = c.extraFirePct ?? 0;
+  const ec = c.extraColdPct ?? 0;
+  const el = c.extraLightningPct ?? 0;
+  const ech = c.extraChaosPct ?? 0;
+  const untyped = Math.max(0, c.extraDamagePct - (ef + ec + el + ech));
+  let p = element === "physical" ? baseHit : 0;
+  let f = element === "fire" ? baseHit : 0;
+  let co = element === "cold" ? baseHit : 0;
+  let li = element === "lightning" ? baseHit : 0;
+  let ch = element === "chaos" ? baseHit : 0;
+  f += baseHit * (ef / 100);
+  co += baseHit * (ec / 100);
+  li += baseHit * (el / 100);
+  ch += baseHit * (ech / 100);
+  if (untyped > 0) {
+    const u = baseHit * (untyped / 100);
+    if (element === "physical") p += u;
+    else if (element === "fire") f += u;
+    else if (element === "cold") co += u;
+    else if (element === "lightning") li += u;
+    else ch += u;
+  }
+  const incBase = c.incSpellDamagePct + input.treeIncDamagePct;
+  const pS = p * Math.max(0.1, 1 + (incBase + (c.incPhysSpellDamagePct ?? 0)) / 100);
+  const fS = f * Math.max(0.1, 1 + (incBase + c.incEleDamagePct + c.incFireDamagePct) / 100);
+  const cS = co * Math.max(0.1, 1 + (incBase + c.incEleDamagePct + c.incColdDamagePct) / 100);
+  const lS = li * Math.max(0.1, 1 + (incBase + c.incEleDamagePct + c.incLightningDamagePct) / 100);
+  const chS = ch * Math.max(0.1, 1 + (incBase + c.incChaosDamagePct) / 100);
+  const noCritHit = pS + fS + cS + lS + chS;
+  const cps = (1 / baseCastTime) * Math.max(0.1, 1 + (c.incCastSpeedPct + input.treeCastSpeedPct) / 100);
+  const critChance = Math.max(0, Math.min(100, baseCrit * (1 + (c.incSpellCritChancePct + input.treeCritChancePct) / 100)));
+  const critDamageBonusPct = Math.max(0, 100 + (c.spellCritDamageBonusPct ?? 0) + input.treeCritBonusPct);
+  const cf = 1 + (critChance / 100) * (critDamageBonusPct / 100);
+  const physDps = pS * cf * cps;
+  const fireDps = fS * cf * cps;
+  const coldDps = cS * cf * cps;
+  const lightningDps = lS * cf * cps;
+  const chaosDps = chS * cf * cps;
+  const weaponAppliedIncDmgPct =
+    element === "cold"
+      ? c.incSpellDamagePct + c.incEleDamagePct + c.incColdDamagePct
+      : element === "fire"
+      ? c.incSpellDamagePct + c.incEleDamagePct + c.incFireDamagePct
+      : element === "lightning"
+      ? c.incSpellDamagePct + c.incEleDamagePct + c.incLightningDamagePct
+      : element === "chaos"
+      ? c.incSpellDamagePct + c.incChaosDamagePct
+      : c.incSpellDamagePct + (c.incPhysSpellDamagePct ?? 0);
+  return {
+    spellLabel,
+    element,
+    effectiveGemLevel,
+    totalDps: physDps + fireDps + coldDps + lightningDps + chaosDps,
+    hitDpsNoCrit: noCritHit * cps,
+    avgHit: noCritHit * cf,
+    castsPerSecond: cps,
+    critChance,
+    critDamageBonusPct,
+    physDps,
+    fireDps,
+    coldDps,
+    lightningDps,
+    chaosDps,
+    weaponAppliedLevels,
+    weaponAppliedIncDmgPct,
+    weaponExtraDmgPct: ef + ec + el + ech + untyped,
+    weaponCastSpeedPct: c.incCastSpeedPct,
+    weaponDpsGainPct: 0,
+    ignoredModNotes: [],
+  };
+}
+
+function previewCalcSpellDps(weapon: WeaponStats, input: SpellDpsInput): SpellDpsResult {
+  const res = previewCalcSpellCore(weapon, input);
+  const base = previewCalcSpellCore(emptyWeaponStats(), input);
+  res.weaponDpsGainPct = pctDelta(base.totalDps, res.totalDps);
+  return res;
 }

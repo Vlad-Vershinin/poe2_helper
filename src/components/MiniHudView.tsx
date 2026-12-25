@@ -2,12 +2,14 @@ import { ExternalLink, Maximize2 } from "lucide-react";
 import { fmtDps, fmtNum, fmtSignedDps, fmtSignedPct, rarityColor } from "../lib/format";
 import { slotLabelRu } from "./CharacterView";
 import type {
+  CasterMode,
   CombinedDpsResult,
   DpsBreakdown,
   GearItem,
   GearSlot,
   GearSwapEvaluation,
   SkeletonArmyDpsResult,
+  SpellDpsResult,
   UpgradeSimulationResult,
   WeaponStats,
 } from "../types/poe2";
@@ -23,6 +25,8 @@ interface MiniHudViewProps {
   activeDps: DpsBreakdown;
   simResult: UpgradeSimulationResult | null;
   combinedDps: CombinedDpsResult | null;
+  casterMode: CasterMode;
+  spellResult: SpellDpsResult | null;
   armyResult: SkeletonArmyDpsResult | null;
   includeGearInDps: boolean;
   gearCandidate: GearItem | null;
@@ -44,6 +48,8 @@ export function MiniHudView({
   activeDps,
   simResult,
   combinedDps,
+  casterMode,
+  spellResult,
   armyResult,
   includeGearInDps,
   gearCandidate,
@@ -148,7 +154,32 @@ export function MiniHudView({
               </button>
             </div>
 
-            {activeStats.kind && activeStats.kind !== "martial" && armyResult ? (
+            {activeStats.kind && activeStats.kind !== "martial" && casterMode === "spell" && spellResult ? (
+              <>
+                <div className="mini-dps-row tabular">
+                  <span className="mini-dps-big">{fmtDps(spellResult.totalDps)}</span>
+                  <span className="dps-unit">DPS чар</span>
+                  {spellResult.weaponDpsGainPct > 0.5 && (
+                    <span className="delta-pill up">+{spellResult.weaponDpsGainPct.toFixed(0)}%</span>
+                  )}
+                </div>
+                <div className="mini-stats-line tabular">
+                  <span>{spellResult.spellLabel}</span>
+                  <span>Ур. {spellResult.effectiveGemLevel}</span>
+                  <span>{fmtNum(spellResult.castsPerSecond, 2)}/с</span>
+                </div>
+                <div className="mini-stats-line tabular text-muted">
+                  <span>+Ур. {spellResult.weaponAppliedLevels}</span>
+                  <span>Урон +{Math.round(spellResult.weaponAppliedIncDmgPct)}%</span>
+                  {activeStats.affixes?.detected && (
+                    <span>
+                      П {activeStats.affixes.prefixes}/{activeStats.affixes.maxPrefixes} · С{" "}
+                      {activeStats.affixes.suffixes}/{activeStats.affixes.maxSuffixes}
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : activeStats.kind && activeStats.kind !== "martial" && armyResult ? (
               <>
                 <div className="mini-dps-row tabular">
                   <span className="mini-dps-big">{fmtDps(armyResult.totalDps)}</span>

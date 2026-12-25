@@ -111,10 +111,34 @@ pub struct CasterWeaponStats {
     pub inc_cold_damage_pct: f64,
     pub inc_lightning_damage_pct: f64,
     pub inc_chaos_damage_pct: f64,
+    #[serde(default)]
+    pub inc_phys_spell_damage_pct: f64,
     pub inc_cast_speed_pct: f64,
     pub inc_spell_crit_chance_pct: f64,
+    #[serde(default)]
+    pub spell_crit_damage_bonus_pct: f64,
+    /// Универсальные `+N ко всем умениям чар` (работают на любую стихию).
     pub spell_skill_levels: u32,
+    #[serde(default)]
+    pub cold_skill_levels: u32,
+    #[serde(default)]
+    pub fire_skill_levels: u32,
+    #[serde(default)]
+    pub lightning_skill_levels: u32,
+    #[serde(default)]
+    pub chaos_skill_levels: u32,
+    #[serde(default)]
+    pub phys_skill_levels: u32,
+    /// Суммарный `% as extra damage` (для обратной совместимости).
     pub extra_damage_pct: f64,
+    #[serde(default)]
+    pub extra_fire_pct: f64,
+    #[serde(default)]
+    pub extra_cold_pct: f64,
+    #[serde(default)]
+    pub extra_lightning_pct: f64,
+    #[serde(default)]
+    pub extra_chaos_pct: f64,
     pub flat_mana: f64,
     // Статы приспешников и союзников в присутствии
     pub minion_skill_levels: u32,

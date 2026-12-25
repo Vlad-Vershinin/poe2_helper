@@ -23,6 +23,10 @@ use crate::poe2::models::{
 };
 use crate::poe2::parser::parse_poe2_weapon;
 use crate::poe2::runes::{get_armor_rune_catalog, get_rune_catalog};
+use crate::poe2::spells::{
+    calculate_spell_dps, compare_spell_weapons, get_spell_catalog, SpellCatalogEntry,
+    SpellDpsInput, SpellDpsResult, SpellWeaponComparison,
+};
 use crate::poe2::trade::{build_gear_trade_url, build_weapon_trade_url};
 use crate::storage::{load_character_profile, save_character_profile};
 use crate::updater::{self, UpdateInfo};
@@ -210,6 +214,25 @@ pub fn compare_caster_weapons_cmd(
     input: SkeletonArmyInput,
 ) -> CasterWeaponComparison {
     compare_caster_weapons(&current, &candidate, &input)
+}
+
+#[tauri::command]
+pub fn get_spell_catalog_cmd() -> Vec<SpellCatalogEntry> {
+    get_spell_catalog()
+}
+
+#[tauri::command]
+pub fn calculate_spell_dps_cmd(weapon: WeaponStats, input: SpellDpsInput) -> SpellDpsResult {
+    calculate_spell_dps(&weapon, &input)
+}
+
+#[tauri::command]
+pub fn compare_spell_weapons_cmd(
+    current: WeaponStats,
+    candidate: WeaponStats,
+    input: SpellDpsInput,
+) -> SpellWeaponComparison {
+    compare_spell_weapons(&current, &candidate, &input)
 }
 
 #[tauri::command]
