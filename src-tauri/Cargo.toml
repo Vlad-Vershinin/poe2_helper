@@ -1,6 +1,6 @@
 [package]
 name = "poe2_helper"
-version = "0.2.2"
+version = "0.3.0"
 description = "Path of Exile 2 desktop companion: weapon & minion DPS, upgrade forge, armor & resistance analyzer, trade helper, and overlay"
 authors = ["Vlad"]
 edition = "2021"
