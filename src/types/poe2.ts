@@ -466,6 +466,16 @@ export interface CharacterProfile {
   slots: Partial<Record<GearSlot, GearItem>>;
 }
 
+export interface CharacterPreset {
+  id: string;
+  profile: CharacterProfile;
+}
+
+export interface CharacterRoster {
+  activeId: string;
+  presets: CharacterPreset[];
+}
+
 export interface CharacterTotals {
   armour: number;
   evasion: number;

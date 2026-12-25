@@ -1,21 +1,28 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
   ExternalLink,
   FileText,
+  Pencil,
+  Plus,
   Settings2,
   ShieldAlert,
   Sparkles,
   Swords,
   Trash2,
+  UserRound,
+  X,
 } from "lucide-react";
 import { evaluateGearSwap } from "../lib/api";
 import { fmtDps, fmtSignedDps, fmtSignedPct, rarityColor } from "../lib/format";
 import type {
   ArmorRuneSpec,
   CharacterConfig,
+  CharacterPreset,
   CharacterProfile,
   CharacterTotals,
   GearItem,
@@ -41,6 +48,13 @@ export function slotLabelRu(slot: GearSlot): string {
 }
 
 interface CharacterViewProps {
+  presets: CharacterPreset[];
+  activePresetId: string;
+  onSelectPreset: (id: string) => void;
+  onCreatePreset: (name: string) => void;
+  onDuplicatePreset: () => void;
+  onRenamePreset: (name: string) => void;
+  onDeletePreset: (id: string) => void;
   profile: CharacterProfile;
   totals: CharacterTotals;
   armorRunes: ArmorRuneSpec[];
@@ -93,6 +107,13 @@ function fmtSignedInt(val: number, suffix = ""): string {
 }
 
 export function CharacterView({
+  presets,
+  activePresetId,
+  onSelectPreset,
+  onCreatePreset,
+  onDuplicatePreset,
+  onRenamePreset,
+  onDeletePreset,
   profile,
   totals,
   armorRunes,
@@ -117,6 +138,33 @@ export function CharacterView({
   const [draft, setDraft] = useState("");
   const [evaluation, setEvaluation] = useState<GearSwapEvaluation | null>(null);
   const [simRunes, setSimRunes] = useState<ArmorRuneSpec[]>([]);
+  const [creatingPreset, setCreatingPreset] = useState(false);
+  const [newPresetName, setNewPresetName] = useState("");
+  const [renamingPreset, setRenamingPreset] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRenamingPreset(false);
+    setConfirmDeleteId(null);
+  }, [activePresetId]);
+
+  const activeEquippedCount = Object.values(profile.slots).filter(Boolean).length;
+
+  const submitCreatePreset = () => {
+    const trimmed = newPresetName.trim();
+    onCreatePreset(trimmed || `Персонаж ${presets.length + 1}`);
+    setNewPresetName("");
+    setCreatingPreset(false);
+  };
+
+  const submitRenamePreset = () => {
+    const trimmed = renameDraft.trim();
+    if (trimmed) {
+      onRenamePreset(trimmed);
+    }
+    setRenamingPreset(false);
+  };
 
   const effectiveSlot = candidateSlot ?? candidate?.slot ?? "bodyArmour";
 
@@ -240,6 +288,156 @@ export function CharacterView({
 
   return (
     <div className="char-wrap">
+      {/* Панель пресетов персонажей */}
+      <section className="preset-bar" aria-label="Пресеты персонажей">
+        <div className="preset-pills" role="tablist" aria-label="Выбор персонажа">
+          {presets.map((preset) => {
+            const isActive = preset.id === activePresetId;
+            const count = Object.values(preset.profile.slots).filter(Boolean).length;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                className={`preset-pill ${isActive ? "active" : ""}`}
+                onClick={() => onSelectPreset(preset.id)}
+                title={`${preset.profile.config.name} · надето ${count}/9 · штраф ${preset.profile.config.resPenalty}%`}
+              >
+                <UserRound size={12} />
+                <span className="preset-pill-name">{preset.profile.config.name}</span>
+                <span className="preset-pill-count tabular">{count}/9</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={`btn btn-sm ${creatingPreset ? "btn-active" : "btn-ghost"}`}
+            onClick={() => {
+              setRenamingPreset(false);
+              setCreatingPreset((v) => !v);
+              setNewPresetName("");
+            }}
+            title="Создать новый пресет персонажа"
+          >
+            <Plus size={12} />
+            Новый
+          </button>
+        </div>
+
+        <div className="preset-actions">
+          <button
+            type="button"
+            className={`btn btn-ghost btn-sm ${renamingPreset ? "btn-active" : ""}`}
+            onClick={() => {
+              setCreatingPreset(false);
+              setRenameDraft(profile.config.name);
+              setRenamingPreset((v) => !v);
+            }}
+            title="Переименовать текущего персонажа"
+          >
+            <Pencil size={12} />
+            Имя
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onDuplicatePreset}
+            title="Создать копию текущего персонажа со всей его экипировкой"
+          >
+            <Copy size={12} />
+            Дублировать
+          </button>
+          {presets.length > 1 && (
+            <button
+              type="button"
+              className={`btn btn-sm ${
+                confirmDeleteId === activePresetId ? "btn-danger" : "btn-ghost"
+              }`}
+              onClick={() => {
+                if (activeEquippedCount === 0 || confirmDeleteId === activePresetId) {
+                  onDeletePreset(activePresetId);
+                  setConfirmDeleteId(null);
+                } else {
+                  setConfirmDeleteId(activePresetId);
+                }
+              }}
+              onBlur={() => setConfirmDeleteId(null)}
+              title={
+                confirmDeleteId === activePresetId
+                  ? "Нажми ещё раз для удаления пресета"
+                  : "Удалить текущего персонажа"
+              }
+            >
+              <Trash2 size={12} />
+              {confirmDeleteId === activePresetId ? "Точно удалить?" : ""}
+            </button>
+          )}
+        </div>
+
+        {creatingPreset && (
+          <div className="preset-inline-form">
+            <input
+              type="text"
+              className="num-input"
+              style={{ flex: "1 1 180px" }}
+              value={newPresetName}
+              onChange={(e) => setNewPresetName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submitCreatePreset();
+                if (e.key === "Escape") setCreatingPreset(false);
+              }}
+              placeholder="Например: Маг холода, Некромант, Лучник…"
+              aria-label="Название нового пресета"
+              autoFocus
+            />
+            <button type="button" className="btn btn-primary btn-sm" onClick={submitCreatePreset}>
+              <Check size={12} />
+              Создать
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setCreatingPreset(false)}
+              aria-label="Отменить создание"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        {renamingPreset && (
+          <div className="preset-inline-form">
+            <input
+              type="text"
+              className="num-input"
+              style={{ flex: "1 1 180px" }}
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submitRenamePreset();
+                if (e.key === "Escape") setRenamingPreset(false);
+              }}
+              placeholder="Имя персонажа"
+              aria-label="Новое имя персонажа"
+              autoFocus
+            />
+            <button type="button" className="btn btn-primary btn-sm" onClick={submitRenamePreset}>
+              <Check size={12} />
+              Сохранить
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setRenamingPreset(false)}
+              aria-label="Отменить переименование"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+      </section>
+
       {/* Верхняя сводка сопротивлений и защиты */}
       <section className="char-totals-bar" aria-label="Сводка персонажа">
         <div className="res-strip">

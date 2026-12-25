@@ -2114,6 +2114,133 @@ textarea:focus-visible {
   margin-top: 1px;
 }
 
+/* Character Presets Bar & TopBar Quick Switcher */
+.preset-quick-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+}
+
+.preset-quick-icon {
+  color: var(--accent-sim);
+  flex-shrink: 0;
+}
+
+.preset-quick-select {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  max-width: 140px;
+  padding: 2px 2px;
+  cursor: pointer;
+  outline: none;
+}
+
+.preset-quick-select option {
+  background: var(--bg-forge);
+  color: var(--text-primary);
+}
+
+.preset-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-forge);
+}
+
+.preset-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1 1 260px;
+}
+
+.preset-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 220px;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.preset-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+}
+
+.preset-pill.active {
+  color: var(--accent-sim);
+  background: var(--accent-sim-soft);
+  border-color: var(--accent-sim-line);
+}
+
+.preset-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-pill-count {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.preset-pill.active .preset-pill-count {
+  color: var(--accent-sim);
+  opacity: 0.85;
+}
+
+.preset-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.preset-inline-form {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.btn-danger {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: var(--downgrade-bg);
+  color: var(--downgrade);
+}
+
+.btn-danger:hover {
+  border-color: rgba(248, 113, 113, 0.8);
+}
+
 /* Responsive (down to 440px compact overlay) */
 @media (max-width: 860px) {
   .diptych,

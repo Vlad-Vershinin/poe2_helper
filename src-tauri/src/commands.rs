@@ -28,7 +28,10 @@ use crate::poe2::spells::{
     SpellDpsInput, SpellDpsResult, SpellWeaponComparison,
 };
 use crate::poe2::trade::{build_gear_trade_url, build_weapon_trade_url};
-use crate::storage::{load_character_profile, save_character_profile};
+use crate::storage::{
+    load_character_profile, load_character_roster, save_character_profile, save_character_roster,
+    CharacterRoster,
+};
 use crate::updater::{self, UpdateInfo};
 
 #[derive(Debug, Clone, Serialize)]
@@ -262,6 +265,22 @@ pub fn save_character_profile_cmd(
 ) -> Result<CharacterTotals, String> {
     save_character_profile(&app, &profile)?;
     Ok(calculate_character_totals(&profile))
+}
+
+#[tauri::command]
+pub fn get_character_roster_cmd(app: AppHandle) -> CharacterRoster {
+    load_character_roster(&app)
+}
+
+#[tauri::command]
+pub fn save_character_roster_cmd(
+    app: AppHandle,
+    roster: CharacterRoster,
+) -> Result<CharacterTotals, String> {
+    let mut normalized = roster;
+    normalized.normalize_and_reparse();
+    save_character_roster(&app, &normalized)?;
+    Ok(calculate_character_totals(normalized.active_profile()))
 }
 
 #[tauri::command]

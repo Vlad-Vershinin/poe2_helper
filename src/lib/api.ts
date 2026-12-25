@@ -8,7 +8,9 @@ import type {
   CasterMode,
   CasterWeaponComparison,
   CasterWeaponStats,
+  CharacterPreset,
   CharacterProfile,
+  CharacterRoster,
   CharacterTotals,
   CombinedDpsResult,
   DamageRange,
@@ -461,10 +463,10 @@ export async function readClipboardGear(): Promise<GearItem> {
   return parseGear(text);
 }
 
-export function defaultCharacterProfile(): CharacterProfile {
+export function defaultCharacterProfile(name = "Персонаж"): CharacterProfile {
   return {
     config: {
-      name: "Персонаж",
+      name,
       resPenalty: -60,
       resCap: 75,
       chaosCap: 75,
@@ -482,7 +484,62 @@ export function defaultCharacterProfile(): CharacterProfile {
   };
 }
 
+export function defaultCharacterRoster(): CharacterRoster {
+  return {
+    activeId: "char-1",
+    presets: [{ id: "char-1", profile: defaultCharacterProfile("Персонаж 1") }],
+  };
+}
+
+export function getActivePresetFromRoster(roster: CharacterRoster): CharacterPreset {
+  return (
+    roster.presets.find((p) => p.id === roster.activeId) ??
+    roster.presets[0] ?? { id: "char-1", profile: defaultCharacterProfile("Персонаж 1") }
+  );
+}
+
 const PREVIEW_PROFILE_KEY = "poe2_dps_forge_profile_v1";
+const PREVIEW_ROSTER_KEY = "poe2_helper_roster_v1";
+
+export async function getCharacterRoster(): Promise<CharacterRoster> {
+  if (isTauriRuntime()) {
+    return invoke<CharacterRoster>("get_character_roster_cmd");
+  }
+  try {
+    const raw = localStorage.getItem(PREVIEW_ROSTER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CharacterRoster;
+      if (parsed.presets && parsed.presets.length > 0) {
+        return parsed;
+      }
+    }
+    const legacy = localStorage.getItem(PREVIEW_PROFILE_KEY);
+    if (legacy) {
+      const profile = JSON.parse(legacy) as CharacterProfile;
+      const migrated: CharacterRoster = {
+        activeId: "char-1",
+        presets: [{ id: "char-1", profile }],
+      };
+      localStorage.setItem(PREVIEW_ROSTER_KEY, JSON.stringify(migrated));
+      return migrated;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return defaultCharacterRoster();
+}
+
+export async function saveCharacterRoster(roster: CharacterRoster): Promise<CharacterTotals> {
+  if (isTauriRuntime()) {
+    return invoke<CharacterTotals>("save_character_roster_cmd", { roster });
+  }
+  try {
+    localStorage.setItem(PREVIEW_ROSTER_KEY, JSON.stringify(roster));
+  } catch {
+    // ignore storage errors
+  }
+  return previewCalculateTotals(getActivePresetFromRoster(roster).profile);
+}
 
 export async function getCharacterProfile(): Promise<CharacterProfile> {
   if (isTauriRuntime()) {

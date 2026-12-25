@@ -10,11 +10,13 @@ import {
   calculateSpellDps,
   checkForUpdate,
   defaultCharacterProfile,
+  defaultCharacterRoster,
   detectPreferredCasterMode,
   emptyWeaponStats,
+  getActivePresetFromRoster,
   getAppSettings,
   getArmorRuneCatalog,
-  getCharacterProfile,
+  getCharacterRoster,
   getRuneCatalog,
   getSkeletonCatalog,
   getSpellCatalog,
@@ -31,7 +33,7 @@ import {
   parseWeapon,
   readClipboardGear,
   readClipboardWeapon,
-  saveCharacterProfile,
+  saveCharacterRoster,
   setAlwaysOnTop,
   setClipboardWatch,
   setCompactMode,
@@ -63,6 +65,7 @@ import type {
   CasterMode,
   CharacterConfig,
   CharacterProfile,
+  CharacterRoster,
   CharacterTotals,
   CombinedDpsResult,
   DpsBreakdown,
@@ -86,7 +89,44 @@ import type {
 
 const SKELETON_INPUT_KEY = "poe2_dps_forge_skeleton_input_v1";
 const SPELL_INPUT_KEY = "poe2_helper_spell_input_v1";
+const PRESET_BUILDS_KEY = "poe2_helper_preset_builds_v1";
 const SKIPPED_UPDATE_KEY = "poe2_dps_forge_skipped_update_v1";
+
+interface PresetBuildSettings {
+  casterMode: CasterMode;
+  spellInput: SpellDpsInput;
+  skeletonInput: SkeletonArmyInput;
+}
+
+function loadPresetBuildsMap(): Record<string, PresetBuildSettings> {
+  try {
+    const raw = localStorage.getItem(PRESET_BUILDS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, PresetBuildSettings>;
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function savePresetBuildEntry(presetId: string, entry: PresetBuildSettings): void {
+  try {
+    const map = loadPresetBuildsMap();
+    map[presetId] = entry;
+    localStorage.setItem(PRESET_BUILDS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function deletePresetBuildEntry(presetId: string): void {
+  try {
+    const map = loadPresetBuildsMap();
+    delete map[presetId];
+    localStorage.setItem(PRESET_BUILDS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 // Фиксируем наличие прошлых данных синхронно при загрузке модуля,
 // до того как эффект сохранения запишет SKELETON_INPUT_KEY в localStorage.
@@ -322,8 +362,12 @@ export function App() {
   const [candidateSlot, setCandidateSlot] = useState<WeaponStats | null>(null);
   const [history, setHistory] = useState<WeaponHistoryEntry[]>([]);
 
-  // Профиль персонажа (броня/бижутерия) и режим «Одевать по Ctrl+C»
-  const [profile, setProfile] = useState<CharacterProfile>(defaultCharacterProfile);
+  // Пресеты персонажей (броня/бижутерия) и режим «Одевать по Ctrl+C»
+  const [roster, setRoster] = useState<CharacterRoster>(defaultCharacterRoster);
+  const rosterRef = useRef<CharacterRoster>(roster);
+  rosterRef.current = roster;
+  const activePreset = getActivePresetFromRoster(roster);
+  const profile = activePreset.profile;
   const profileRef = useRef<CharacterProfile>(profile);
   profileRef.current = profile;
   const [charTotals, setCharTotals] = useState<CharacterTotals>(EMPTY_TOTALS);
@@ -388,14 +432,14 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [settings, runeList, armorRuneList, skelList, spellList, savedProfile] =
+      const [settings, runeList, armorRuneList, skelList, spellList, savedRoster] =
         await Promise.all([
           getAppSettings(),
           getRuneCatalog(),
           getArmorRuneCatalog(),
           getSkeletonCatalog(),
           getSpellCatalog(),
-          getCharacterProfile(),
+          getCharacterRoster(),
         ]);
       if (cancelled) return;
       setWatchEnabled(settings.watchEnabled);
@@ -438,9 +482,17 @@ export function App() {
       setArmorRunes(armorRuneList);
       setSkeletonCatalog(skelList);
       setSpellCatalog(spellList);
-      setProfile(savedProfile);
-      profileRef.current = savedProfile;
-      const totals = await calculateCharacterTotals(savedProfile);
+      setRoster(savedRoster);
+      rosterRef.current = savedRoster;
+      const active = getActivePresetFromRoster(savedRoster);
+      profileRef.current = active.profile;
+      const savedBuild = loadPresetBuildsMap()[active.id];
+      if (savedBuild) {
+        setCasterMode(savedBuild.casterMode);
+        setSpellInput(savedBuild.spellInput);
+        setSkeletonInput(savedBuild.skeletonInput);
+      }
+      const totals = await calculateCharacterTotals(active.profile);
       if (!cancelled) setCharTotals(totals);
     })();
     return () => {
@@ -557,6 +609,15 @@ export function App() {
     }
   }, [spellInput]);
 
+  // Сохраняем выбранные настройки заклинания / скелетов также в привязке к активному пресету.
+  useEffect(() => {
+    savePresetBuildEntry(activePreset.id, {
+      casterMode,
+      spellInput,
+      skeletonInput,
+    });
+  }, [activePreset.id, casterMode, spellInput, skeletonInput]);
+
   // Пересчёт DPS заклинания, когда активен посох / жезл / скипетр.
   useEffect(() => {
     if (!activeStats || !activeStats.kind || activeStats.kind === "martial") {
@@ -628,18 +689,135 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [overlayMode, whatsNew, handleCloseWhatsNew]);
 
-  const persistProfile = useCallback(
-    async (next: CharacterProfile) => {
-      setProfile(next);
-      profileRef.current = next;
+  const persistRoster = useCallback(
+    async (nextRoster: CharacterRoster) => {
+      setRoster(nextRoster);
+      rosterRef.current = nextRoster;
+      const nextActive = getActivePresetFromRoster(nextRoster);
+      profileRef.current = nextActive.profile;
       try {
-        const totals = await saveCharacterProfile(next);
+        const totals = await saveCharacterRoster(nextRoster);
         setCharTotals(totals);
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "error");
       }
     },
     [showToast]
+  );
+
+  const persistProfile = useCallback(
+    async (next: CharacterProfile) => {
+      const cur = rosterRef.current;
+      const nextRoster: CharacterRoster = {
+        ...cur,
+        presets: cur.presets.map((p) => (p.id === cur.activeId ? { ...p, profile: next } : p)),
+      };
+      await persistRoster(nextRoster);
+    },
+    [persistRoster]
+  );
+
+  const handleSelectPreset = useCallback(
+    (id: string) => {
+      const cur = rosterRef.current;
+      if (id === cur.activeId) return;
+      const target = cur.presets.find((p) => p.id === id);
+      if (!target) return;
+      const nextRoster: CharacterRoster = { ...cur, activeId: id };
+      setGearCandidate(null);
+      setGearCandidateSlot(null);
+      const savedBuild = loadPresetBuildsMap()[id];
+      if (savedBuild) {
+        setCasterMode(savedBuild.casterMode);
+        setSpellInput(savedBuild.spellInput);
+        setSkeletonInput(savedBuild.skeletonInput);
+      }
+      void persistRoster(nextRoster);
+      showToast(`Персонаж: ${target.profile.config.name}`, "info");
+    },
+    [persistRoster, showToast]
+  );
+
+  const handleCreatePreset = useCallback(
+    (name: string) => {
+      const cur = rosterRef.current;
+      const id = `char-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const activeCfg = getActivePresetFromRoster(cur).profile.config;
+      const freshProfile = defaultCharacterProfile(name);
+      freshProfile.config.tradeLeague = activeCfg.tradeLeague;
+      freshProfile.config.tradeRuSite = activeCfg.tradeRuSite;
+      const nextRoster: CharacterRoster = {
+        activeId: id,
+        presets: [...cur.presets, { id, profile: freshProfile }],
+      };
+      setGearCandidate(null);
+      setGearCandidateSlot(null);
+      void persistRoster(nextRoster);
+      showToast(`Создан пресет «${name}»`, "success");
+    },
+    [persistRoster, showToast]
+  );
+
+  const handleDuplicatePreset = useCallback(() => {
+    const cur = rosterRef.current;
+    const source = getActivePresetFromRoster(cur);
+    const id = `char-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const copyName = `${source.profile.config.name} (копия)`;
+    const clonedProfile: CharacterProfile = JSON.parse(JSON.stringify(source.profile));
+    clonedProfile.config.name = copyName;
+    savePresetBuildEntry(id, {
+      casterMode,
+      spellInput,
+      skeletonInput,
+    });
+    const nextRoster: CharacterRoster = {
+      activeId: id,
+      presets: [...cur.presets, { id, profile: clonedProfile }],
+    };
+    setGearCandidate(null);
+    setGearCandidateSlot(null);
+    void persistRoster(nextRoster);
+    showToast(`Скопирован пресет «${copyName}»`, "success");
+  }, [persistRoster, showToast, casterMode, spellInput, skeletonInput]);
+
+  const handleRenamePreset = useCallback(
+    (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const next: CharacterProfile = {
+        ...profileRef.current,
+        config: { ...profileRef.current.config, name: trimmed },
+      };
+      void persistProfile(next);
+      showToast(`Переименовано: ${trimmed}`, "success");
+    },
+    [persistProfile, showToast]
+  );
+
+  const handleDeletePreset = useCallback(
+    (id: string) => {
+      const cur = rosterRef.current;
+      if (cur.presets.length <= 1) return;
+      const removed = cur.presets.find((p) => p.id === id);
+      const remaining = cur.presets.filter((p) => p.id !== id);
+      const nextActiveId = cur.activeId === id ? remaining[0].id : cur.activeId;
+      deletePresetBuildEntry(id);
+      setGearCandidate(null);
+      setGearCandidateSlot(null);
+      const nextRoster: CharacterRoster = {
+        activeId: nextActiveId,
+        presets: remaining,
+      };
+      const savedBuild = loadPresetBuildsMap()[nextActiveId];
+      if (savedBuild) {
+        setCasterMode(savedBuild.casterMode);
+        setSpellInput(savedBuild.spellInput);
+        setSkeletonInput(savedBuild.skeletonInput);
+      }
+      void persistRoster(nextRoster);
+      showToast(`Удалён пресет «${removed?.profile.config.name ?? "Персонаж"}»`, "info");
+    },
+    [persistRoster, showToast]
   );
 
   const pickSmartSlot = useCallback((item: GearItem, prof: CharacterProfile): GearSlot => {
@@ -1095,6 +1273,9 @@ export function App() {
           setUpdateError(null);
           setUpdateBannerOpen(true);
         }}
+        presets={roster.presets}
+        activePresetId={activePreset.id}
+        onSelectPreset={handleSelectPreset}
       />
 
       <main className="app-main">
@@ -1230,6 +1411,13 @@ export function App() {
           )
         ) : tab === "character" ? (
           <CharacterView
+            presets={roster.presets}
+            activePresetId={activePreset.id}
+            onSelectPreset={handleSelectPreset}
+            onCreatePreset={handleCreatePreset}
+            onDuplicatePreset={handleDuplicatePreset}
+            onRenamePreset={handleRenamePreset}
+            onDeletePreset={handleDeletePreset}
             profile={profile}
             totals={charTotals}
             armorRunes={armorRunes}

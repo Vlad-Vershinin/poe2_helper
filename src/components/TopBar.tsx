@@ -8,9 +8,10 @@ import {
   Scale,
   Shield,
   Swords,
+  UserRound,
   X,
 } from "lucide-react";
-import type { UpdateInfo } from "../types/poe2";
+import type { CharacterPreset, UpdateInfo } from "../types/poe2";
 
 export type AppTab = "calculator" | "character" | "compare";
 
@@ -33,6 +34,9 @@ interface TopBarProps {
   checkingUpdate: boolean;
   onCheckUpdate: () => void;
   onOpenUpdateBanner: () => void;
+  presets: CharacterPreset[];
+  activePresetId: string;
+  onSelectPreset: (id: string) => void;
 }
 
 export function TopBar({
@@ -54,6 +58,9 @@ export function TopBar({
   checkingUpdate,
   onCheckUpdate,
   onOpenUpdateBanner,
+  presets,
+  activePresetId,
+  onSelectPreset,
 }: TopBarProps) {
   return (
     <header
@@ -127,6 +134,24 @@ export function TopBar({
             Сравнение
           </button>
         </nav>
+
+        {presets.length > 1 && (
+          <label className="preset-quick-wrap" title="Быстрое переключение активного персонажа">
+            <UserRound size={12} className="preset-quick-icon" aria-hidden="true" />
+            <select
+              className="preset-quick-select"
+              value={activePresetId}
+              onChange={(e) => onSelectPreset(e.target.value)}
+              aria-label="Активный персонаж"
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.profile.config.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <div className="topbar-controls">
           <button

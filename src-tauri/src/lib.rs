@@ -90,6 +90,8 @@ pub fn run() {
             commands::read_clipboard_gear_cmd,
             commands::get_character_profile_cmd,
             commands::save_character_profile_cmd,
+            commands::get_character_roster_cmd,
+            commands::save_character_roster_cmd,
             commands::calculate_character_totals_cmd,
             commands::evaluate_gear_swap_cmd,
             commands::build_weapon_trade_url_cmd,
