@@ -825,17 +825,28 @@ export function App() {
   }, [persistRoster, showToast, casterMode, spellInput, skeletonInput]);
 
   const handleRenamePreset = useCallback(
-    (name: string) => {
+    (id: string, name: string) => {
       const trimmed = name.trim();
       if (!trimmed) return;
-      const next: CharacterProfile = {
-        ...profileRef.current,
-        config: { ...profileRef.current.config, name: trimmed },
+      const cur = rosterRef.current;
+      const nextRoster: CharacterRoster = {
+        ...cur,
+        presets: cur.presets.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                profile: {
+                  ...p.profile,
+                  config: { ...p.profile.config, name: trimmed },
+                },
+              }
+            : p
+        ),
       };
-      void persistProfile(next);
+      void persistRoster(nextRoster);
       showToast(`Переименовано: ${trimmed}`, "success");
     },
-    [persistProfile, showToast]
+    [persistRoster, showToast]
   );
 
   const handleDeletePreset = useCallback(

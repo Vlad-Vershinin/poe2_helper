@@ -53,7 +53,7 @@ interface CharacterViewProps {
   onSelectPreset: (id: string) => void;
   onCreatePreset: (name: string) => void;
   onDuplicatePreset: () => void;
-  onRenamePreset: (name: string) => void;
+  onRenamePreset: (id: string, name: string) => void;
   onDeletePreset: (id: string) => void;
   profile: CharacterProfile;
   totals: CharacterTotals;
@@ -140,16 +140,21 @@ export function CharacterView({
   const [simRunes, setSimRunes] = useState<ArmorRuneSpec[]>([]);
   const [creatingPreset, setCreatingPreset] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
-  const [renamingPreset, setRenamingPreset] = useState(false);
+  const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
-    setRenamingPreset(false);
     setConfirmDeleteId(null);
   }, [activePresetId]);
 
   const activeEquippedCount = Object.values(profile.slots).filter(Boolean).length;
+
+  const startRenamePreset = (preset: CharacterPreset) => {
+    setCreatingPreset(false);
+    setRenamingPresetId(preset.id);
+    setRenameDraft(preset.profile.config.name);
+  };
 
   const submitCreatePreset = () => {
     const trimmed = newPresetName.trim();
@@ -160,10 +165,10 @@ export function CharacterView({
 
   const submitRenamePreset = () => {
     const trimmed = renameDraft.trim();
-    if (trimmed) {
-      onRenamePreset(trimmed);
+    if (renamingPresetId && trimmed) {
+      onRenamePreset(renamingPresetId, trimmed);
     }
-    setRenamingPreset(false);
+    setRenamingPresetId(null);
   };
 
   const effectiveSlot = candidateSlot ?? candidate?.slot ?? "bodyArmour";
@@ -302,7 +307,8 @@ export function CharacterView({
                 aria-selected={isActive}
                 className={`preset-pill ${isActive ? "active" : ""}`}
                 onClick={() => onSelectPreset(preset.id)}
-                title={`${preset.profile.config.name} · надето ${count}/9 · штраф ${preset.profile.config.resPenalty}%`}
+                onDoubleClick={() => startRenamePreset(preset)}
+                title={`${preset.profile.config.name} · надето ${count}/9 · штраф ${preset.profile.config.resPenalty}% · двойной клик — переименовать`}
               >
                 <UserRound size={12} />
                 <span className="preset-pill-name">{preset.profile.config.name}</span>
@@ -314,7 +320,7 @@ export function CharacterView({
             type="button"
             className={`btn btn-sm ${creatingPreset ? "btn-active" : "btn-ghost"}`}
             onClick={() => {
-              setRenamingPreset(false);
+              setRenamingPresetId(null);
               setCreatingPreset((v) => !v);
               setNewPresetName("");
             }}
@@ -328,16 +334,19 @@ export function CharacterView({
         <div className="preset-actions">
           <button
             type="button"
-            className={`btn btn-ghost btn-sm ${renamingPreset ? "btn-active" : ""}`}
+            className={`btn btn-sm ${renamingPresetId ? "btn-active" : ""}`}
             onClick={() => {
-              setCreatingPreset(false);
-              setRenameDraft(profile.config.name);
-              setRenamingPreset((v) => !v);
+              if (renamingPresetId) {
+                setRenamingPresetId(null);
+                return;
+              }
+              const active = presets.find((p) => p.id === activePresetId);
+              if (active) startRenamePreset(active);
             }}
-            title="Переименовать текущего персонажа"
+            title="Переименовать пресет (или двойной клик по названию)"
           >
             <Pencil size={12} />
-            Имя
+            Переименовать
           </button>
           <button
             type="button"
@@ -406,7 +415,7 @@ export function CharacterView({
           </div>
         )}
 
-        {renamingPreset && (
+        {renamingPresetId && (
           <div className="preset-inline-form">
             <input
               type="text"
@@ -414,12 +423,13 @@ export function CharacterView({
               style={{ flex: "1 1 180px" }}
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
               onKeyDown={(e) => {
                 if (e.key === "Enter") submitRenamePreset();
-                if (e.key === "Escape") setRenamingPreset(false);
+                if (e.key === "Escape") setRenamingPresetId(null);
               }}
-              placeholder="Имя персонажа"
-              aria-label="Новое имя персонажа"
+              placeholder="Название пресета"
+              aria-label="Новое название пресета"
               autoFocus
             />
             <button type="button" className="btn btn-primary btn-sm" onClick={submitRenamePreset}>
@@ -429,7 +439,7 @@ export function CharacterView({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => setRenamingPreset(false)}
+              onClick={() => setRenamingPresetId(null)}
               aria-label="Отменить переименование"
             >
               <X size={12} />
@@ -499,6 +509,16 @@ export function CharacterView({
 
         {settingsOpen && (
           <div className="drawer">
+            <label className="field-label">
+              Название пресета
+              <input
+                type="text"
+                className="num-input"
+                value={profile.config.name}
+                onChange={(e) => updateCfg("name", e.target.value)}
+                placeholder="Например: Маг холода"
+              />
+            </label>
             <div className="inline-actions" style={{ justifyContent: "space-between" }}>
               <span className="sim-label">Штраф сопротивлений (по актам PoE2)</span>
               <div className="inline-actions">
