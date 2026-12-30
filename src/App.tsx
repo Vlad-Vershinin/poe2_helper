@@ -251,26 +251,70 @@ function matchDetectedRune(
   runes: SocketableSpec[]
 ): SocketableSpec {
   const z = { min: 0, max: 0 };
-  const match = runes.find(
-    (r) =>
-      r.id !== "empty" &&
-      approxEq(r.incPhysPct, detected.incPhysPct) &&
-      rangeApproxEq(r.flatFire, detected.fire) &&
-      rangeApproxEq(r.flatCold, detected.cold) &&
-      rangeApproxEq(r.flatLightning, detected.lightning) &&
-      rangeApproxEq(r.flatChaos, detected.chaos)
-  );
-  if (match) return match;
+  const flatPhys = detected.flatPhys ?? z;
+  const incApsPct = detected.incApsPct ?? 0;
+  const hasCombatStats =
+    detected.incPhysPct > 0.01 ||
+    incApsPct > 0.01 ||
+    flatPhys.max > 0.01 ||
+    detected.fire.max > 0.01 ||
+    detected.cold.max > 0.01 ||
+    detected.lightning.max > 0.01 ||
+    detected.chaos.max > 0.01;
+
+  if (hasCombatStats) {
+    const match = runes.find(
+      (r) =>
+        r.id !== "empty" &&
+        approxEq(r.incPhysPct, detected.incPhysPct) &&
+        approxEq(r.incApsPct, incApsPct) &&
+        rangeApproxEq(r.flatPhys, flatPhys) &&
+        rangeApproxEq(r.flatFire, detected.fire) &&
+        rangeApproxEq(r.flatCold, detected.cold) &&
+        rangeApproxEq(r.flatLightning, detected.lightning) &&
+        rangeApproxEq(r.flatChaos, detected.chaos)
+    );
+    if (match) return match;
+  } else {
+    const lower = detected.description.toLowerCase();
+    const byId = (id: string) => runes.find((r) => r.id === id);
+    if ((lower.includes("leech") || lower.includes("похищ")) && (lower.includes("life") || lower.includes("здоров"))) {
+      const m = byId("body_weapon");
+      if (m) return m;
+    } else if ((lower.includes("leech") || lower.includes("похищ")) && (lower.includes("mana") || lower.includes("ман"))) {
+      const m = byId("mind_weapon");
+      if (m) return m;
+    } else if (lower.includes("killed") || lower.includes("убит")) {
+      const m = byId("rebirth_weapon");
+      if (m) return m;
+    } else if (lower.includes("accuracy") || lower.includes("меткост")) {
+      const m = byId("vision_weapon");
+      if (m) return m;
+    } else if (lower.includes("stun") || lower.includes("оглуш")) {
+      const m = byId("stone_weapon");
+      if (m) return m;
+    } else if (lower.includes("strength") || lower.includes("к силе")) {
+      const m = byId("robust_weapon");
+      if (m) return m;
+    } else if (lower.includes("dexterity") || lower.includes("к ловкост")) {
+      const m = byId("adept_weapon");
+      if (m) return m;
+    } else if (lower.includes("intelligence") || lower.includes("к интеллект")) {
+      const m = byId("resolve_weapon");
+      if (m) return m;
+    }
+  }
+
   return {
     id: `detected_${index}`,
     label: `Вставлена: ${detected.description}`,
     incPhysPct: detected.incPhysPct,
-    flatPhys: z,
+    flatPhys,
     flatFire: detected.fire,
     flatCold: detected.cold,
     flatLightning: detected.lightning,
     flatChaos: detected.chaos,
-    incApsPct: 0,
+    incApsPct,
   };
 }
 
@@ -1446,6 +1490,9 @@ export function App() {
                   equippedItem.chaosRes += r.chaosRes;
                   equippedItem.life += r.flatLife;
                   equippedItem.mana += r.flatMana;
+                  equippedItem.strength += r.strength ?? 0;
+                  equippedItem.dexterity += r.dexterity ?? 0;
+                  equippedItem.intelligence += r.intelligence ?? 0;
                   incDef += r.incDefensePct;
                 }
                 if (incDef > 0) {

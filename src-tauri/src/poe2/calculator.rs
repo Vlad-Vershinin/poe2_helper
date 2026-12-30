@@ -159,7 +159,17 @@ pub fn simulate_upgrade(
     let q0_mult = 1.0 + (stats.quality as f64) / 100.0;
     let p0_mult = 1.0 + stats.local_inc_phys_pct / 100.0;
     let denom = (q0_mult * p0_mult).max(f64::EPSILON);
-    let base_plus_flat_phys = stats.physical.scaled(1.0 / denom);
+    let mut base_plus_flat_phys = stats.physical.scaled(1.0 / denom);
+
+    let mut rune_flat_phys = DamageRange::zero();
+    let mut rune_inc_aps = 0.0;
+    if input.replace_existing_runes {
+        for rune in &stats.detected_runes {
+            rune_flat_phys = rune_flat_phys.add(&rune.flat_phys);
+            rune_inc_aps += rune.inc_aps_pct;
+        }
+        base_plus_flat_phys = base_plus_flat_phys.sub_clamped(&rune_flat_phys);
+    }
 
     let base_inc_phys = if input.replace_existing_runes {
         (stats.local_inc_phys_pct - stats.local_inc_phys_from_runes_pct).max(0.0)
@@ -202,14 +212,14 @@ pub fn simulate_upgrade(
         .add(&sim_flat_lightning);
     sim_stats.chaos = stats.chaos.sub_clamped(&rune_chaos).add(&sim_flat_chaos);
 
-    // 3. Скорость атаки.
-    let added_aps_pct = sim_inc_aps + input.extra_inc_aps_pct;
-    if added_aps_pct.abs() > f64::EPSILON {
+    // 3. Скорость атаки (учитываем замену рун скорости, если включён replace_existing_runes).
+    let base_aps_pct = (stats.local_inc_aps_pct - rune_inc_aps).max(0.0);
+    let new_aps_pct = (base_aps_pct + sim_inc_aps + input.extra_inc_aps_pct).max(0.0);
+    if (new_aps_pct - stats.local_inc_aps_pct).abs() > f64::EPSILON {
         let base_aps_mult = 1.0 + stats.local_inc_aps_pct / 100.0;
         let base_aps = stats.attacks_per_second / base_aps_mult.max(f64::EPSILON);
-        let total_aps_pct = (stats.local_inc_aps_pct + added_aps_pct).max(0.0);
-        sim_stats.attacks_per_second = base_aps * (1.0 + total_aps_pct / 100.0);
-        sim_stats.local_inc_aps_pct = total_aps_pct;
+        sim_stats.attacks_per_second = base_aps * (1.0 + new_aps_pct / 100.0);
+        sim_stats.local_inc_aps_pct = new_aps_pct;
     }
 
     let simulated = calculate_dps(&sim_stats);

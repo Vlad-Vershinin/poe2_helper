@@ -973,25 +973,75 @@ function previewParseWeapon(raw: string): WeaponStats {
       }
     }
   }
-  const detectedRunes: WeaponStats["detectedRunes"] = [];
+  const rawDetectedRunes: WeaponStats["detectedRunes"] = [];
   for (const l of mods) {
     if (!/\((rune|руна)\)/i.test(l)) continue;
     const clean = stripRollParens(l.replace(/\s*\([^)]*\)\s*$/g, ""));
     const nums = [...clean.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((m) => Number(m[1].replace(",", ".")));
     const lower = clean.toLowerCase();
     if (lower.includes("%") && (lower.includes("physical") || lower.includes("физич"))) {
-      detectedRunes.push({ description: clean, incPhysPct: nums[0] ?? 0, fire: { ...Z }, cold: { ...Z }, lightning: { ...Z }, chaos: { ...Z } });
+      rawDetectedRunes.push({ description: clean, incPhysPct: nums[0] ?? 0, flatPhys: { ...Z }, fire: { ...Z }, cold: { ...Z }, lightning: { ...Z }, chaos: { ...Z }, incApsPct: 0 });
+    } else if (lower.includes("%") && (lower.includes("attack speed") || lower.includes("skill speed") || lower.includes("скорости атаки") || lower.includes("скорости умений"))) {
+      rawDetectedRunes.push({ description: clean, incPhysPct: 0, flatPhys: { ...Z }, fire: { ...Z }, cold: { ...Z }, lightning: { ...Z }, chaos: { ...Z }, incApsPct: nums[0] ?? 0 });
     } else if (nums.length >= 2) {
       const r = { min: nums[0], max: nums[1] };
-      detectedRunes.push({
+      rawDetectedRunes.push({
         description: clean,
         incPhysPct: 0,
+        flatPhys: lower.includes("physical") || lower.includes("физич") ? r : { ...Z },
         fire: lower.includes("fire") || lower.includes("огн") ? r : { ...Z },
         cold: lower.includes("cold") || lower.includes("холод") ? r : { ...Z },
         lightning: lower.includes("lightning") || lower.includes("молни") ? r : { ...Z },
         chaos: lower.includes("chaos") || lower.includes("хаос") ? r : { ...Z },
+        incApsPct: 0,
       });
+    } else {
+      rawDetectedRunes.push({ description: clean, incPhysPct: 0, flatPhys: { ...Z }, fire: { ...Z }, cold: { ...Z }, lightning: { ...Z }, chaos: { ...Z }, incApsPct: 0 });
     }
+  }
+  const socketCountParsed = sockMatch ? sockMatch[1].trim().split(/\s+/).filter((t) => t === "S").length : 0;
+  const detectedRunes: WeaponStats["detectedRunes"] = [];
+  let extraBudget = socketCountParsed > 0 ? Math.max(0, socketCountParsed - rawDetectedRunes.length) : 3;
+  const combatCatalog = PREVIEW_RUNES.filter(
+    (s) => s.id !== "empty" && (s.incPhysPct > 0 || s.incApsPct > 0 || s.flatPhys.max > 0 || s.flatFire.max > 0 || s.flatCold.max > 0 || s.flatLightning.max > 0 || s.flatChaos.max > 0)
+  );
+  const eq = (a: number, b: number) => Math.abs(a - b) <= 0.05;
+  const rEq = (a: DamageRange, b: DamageRange) => eq(a.min, b.min) && eq(a.max, b.max);
+  const matchesK = (d: WeaponStats["detectedRunes"][number], s: SocketableSpec, k: number) =>
+    eq(d.incPhysPct, s.incPhysPct * k) &&
+    eq(d.incApsPct ?? 0, s.incApsPct * k) &&
+    rEq(d.flatPhys ?? Z, scaleR(s.flatPhys, k)) &&
+    rEq(d.fire, scaleR(s.flatFire, k)) &&
+    rEq(d.cold, scaleR(s.flatCold, k)) &&
+    rEq(d.lightning, scaleR(s.flatLightning, k)) &&
+    rEq(d.chaos, scaleR(s.flatChaos, k));
+  for (const d of rawDetectedRunes) {
+    if (combatCatalog.some((s) => matchesK(d, s, 1))) {
+      detectedRunes.push(d);
+      continue;
+    }
+    let split = false;
+    const maxK = Math.min(4, 1 + extraBudget);
+    for (let k = 2; k <= maxK && !split; k++) {
+      const m = combatCatalog.find((s) => matchesK(d, s, k));
+      if (m) {
+        for (let i = 0; i < k; i++) {
+          detectedRunes.push({
+            description: m.label,
+            incPhysPct: m.incPhysPct,
+            flatPhys: { ...m.flatPhys },
+            fire: { ...m.flatFire },
+            cold: { ...m.flatCold },
+            lightning: { ...m.flatLightning },
+            chaos: { ...m.flatChaos },
+            incApsPct: m.incApsPct,
+          });
+        }
+        extraBudget = Math.max(0, extraBudget - (k - 1));
+        split = true;
+      }
+    }
+    if (!split) detectedRunes.push(d);
   }
 
   return {
@@ -1004,7 +1054,7 @@ function previewParseWeapon(raw: string): WeaponStats {
     itemLevel: ilvlMatch ? Number(ilvlMatch[1]) : null,
     quality: qMatch ? Number(qMatch[1]) : 0,
     corrupted: /^(Corrupted|Осквернено)$/m.test(raw),
-    sockets: sockMatch ? sockMatch[1].trim().split(/\s+/).filter((t) => t === "S").length : 0,
+    sockets: socketCountParsed,
     physical: phys,
     fire,
     cold,
@@ -1030,28 +1080,83 @@ const PREVIEW_RUNES: SocketableSpec[] = [
   { id: "iron", label: "Железная руна (+16% физ.)", incPhysPct: 16, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
   { id: "greater_iron", label: "Большая железная руна (+18% физ.)", incPhysPct: 18, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
   { id: "perfect_iron", label: "Идеальная железная руна (+20% физ.)", incPhysPct: 20, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "lesser_tempered", label: "Малая закалённая руна (+3–4 физ.)", incPhysPct: 0, flatPhys: { min: 3, max: 4 }, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "tempered", label: "Закалённая руна (+6–9 физ.)", incPhysPct: 0, flatPhys: { min: 6, max: 9 }, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "greater_tempered", label: "Большая закалённая руна (+9–12 физ.)", incPhysPct: 0, flatPhys: { min: 9, max: 12 }, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "lesser_desert", label: "Малая руна пустыни (+4–6 огонь)", incPhysPct: 0, flatPhys: Z, flatFire: { min: 4, max: 6 }, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
   { id: "desert", label: "Руна пустыни (+7–11 огонь)", incPhysPct: 0, flatPhys: Z, flatFire: { min: 7, max: 11 }, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "greater_desert", label: "Большая руна пустыни (+13–16 огонь)", incPhysPct: 0, flatPhys: Z, flatFire: { min: 13, max: 16 }, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "perfect_desert", label: "Идеальная руна пустыни (+17–20 огонь)", incPhysPct: 0, flatPhys: Z, flatFire: { min: 17, max: 20 }, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "lesser_glacial", label: "Малая ледниковая руна (+3–5 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 3, max: 5 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
   { id: "glacial", label: "Ледниковая руна (+6–10 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 6, max: 10 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
   { id: "greater_glacial", label: "Большая ледниковая руна (+9–15 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 9, max: 15 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "perfect_glacial", label: "Идеальная ледниковая руна (+16–20 холод)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: { min: 16, max: 20 }, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "lesser_storm", label: "Малая руна шторма (+1–10 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 10 }, flatChaos: Z, incApsPct: 0 },
   { id: "storm", label: "Руна шторма (+1–20 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 20 }, flatChaos: Z, incApsPct: 0 },
   { id: "greater_storm", label: "Большая руна шторма (+1–30 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 30 }, flatChaos: Z, incApsPct: 0 },
+  { id: "perfect_storm", label: "Идеальная руна шторма (+1–40 молния)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: { min: 1, max: 40 }, flatChaos: Z, incApsPct: 0 },
+  { id: "soul_core_quipolatl", label: "Ядро души Киполатля (+5% скор. атаки)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 5 },
+  { id: "greater_alacrity", label: "Большая руна проворства (+8% скор. умений)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 8 },
+  { id: "soul_core_foulness", label: "Ядро души Ситкуалотля (+19–29 хаос)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: { min: 19, max: 29 }, incApsPct: 0 },
+  { id: "body_weapon", label: "Руна тела (похищение ХП)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "mind_weapon", label: "Руна разума (похищение маны)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "rebirth_weapon", label: "Руна возрождения (ХП за убийство)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "inspiration_weapon", label: "Руна вдохновения (мана / стоимость)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "vision_weapon", label: "Руна зрения (меткость)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "stone_weapon", label: "Каменная руна (накопление оглушения)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "robust_weapon", label: "Руна стойкости (+сила)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "adept_weapon", label: "Руна искусности (+ловкость)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
+  { id: "resolve_weapon", label: "Руна решимости (+интеллект)", incPhysPct: 0, flatPhys: Z, flatFire: Z, flatCold: Z, flatLightning: Z, flatChaos: Z, incApsPct: 0 },
 ];
 
 const PREVIEW_ARMOR_RUNES: ArmorRuneSpec[] = [
   { id: "empty", label: "Пустое гнездо", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
   { id: "lesser_desert_armor", label: "Малая руна пустыни (+10% огня)", fireRes: 10, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
   { id: "desert_armor", label: "Руна пустыни (+12% огня)", fireRes: 12, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
-  { id: "greater_desert_armor", label: "Большая руна пустыни (+14% огня)", fireRes: 14, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_desert_armor", label: "Руна пустыни (+14% огня)", fireRes: 14, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_desert_armor_18", label: "Большая руна пустыни (+18% огня)", fireRes: 18, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "perfect_desert_armor", label: "Идеальная руна пустыни (+22% огня)", fireRes: 22, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
   { id: "lesser_glacial_armor", label: "Малая ледниковая руна (+10% холода)", fireRes: 0, coldRes: 10, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
   { id: "glacial_armor", label: "Ледниковая руна (+12% холода)", fireRes: 0, coldRes: 12, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
-  { id: "greater_glacial_armor", label: "Большая ледниковая руна (+14% холода)", fireRes: 0, coldRes: 14, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_glacial_armor", label: "Ледниковая руна (+14% холода)", fireRes: 0, coldRes: 14, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_glacial_armor_18", label: "Большая ледниковая руна (+18% холода)", fireRes: 0, coldRes: 18, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "perfect_glacial_armor", label: "Идеальная ледниковая руна (+22% холода)", fireRes: 0, coldRes: 22, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
   { id: "lesser_storm_armor", label: "Малая руна шторма (+10% молнии)", fireRes: 0, coldRes: 0, lightningRes: 10, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
   { id: "storm_armor", label: "Руна шторма (+12% молнии)", fireRes: 0, coldRes: 0, lightningRes: 12, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
-  { id: "greater_storm_armor", label: "Большая руна шторма (+14% молнии)", fireRes: 0, coldRes: 0, lightningRes: 14, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
-  { id: "iron_armor", label: "Железная руна (+20% защиты)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 20, flatLife: 0, flatMana: 0 },
+  { id: "greater_storm_armor", label: "Руна шторма (+14% молнии)", fireRes: 0, coldRes: 0, lightningRes: 14, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "greater_storm_armor_18", label: "Большая руна шторма (+18% молнии)", fireRes: 0, coldRes: 0, lightningRes: 18, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "perfect_storm_armor", label: "Идеальная руна шторма (+22% молнии)", fireRes: 0, coldRes: 0, lightningRes: 22, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "soul_core_citaqualotl", label: "Ядро души Ситкуалотля (+6% ко всем стихиям)", fireRes: 6, coldRes: 6, lightningRes: 6, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "chaos_core", label: "Ядро души Такати (+7% хаоса)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 7, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "soul_core_tacati_13", label: "Ядро души Такати (+13% хаоса)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 13, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "lesser_iron_armor", label: "Малая железная руна (+14% защиты)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 14, flatLife: 0, flatMana: 0 },
+  { id: "iron_armor_16", label: "Железная руна (+16% защиты)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 16, flatLife: 0, flatMana: 0 },
+  { id: "greater_iron_armor", label: "Большая железная руна (+18% защиты)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 18, flatLife: 0, flatMana: 0 },
+  { id: "iron_armor", label: "Идеальная железная руна (+20% защиты)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 20, flatLife: 0, flatMana: 0 },
+  { id: "lesser_body_armor", label: "Малая руна тела (+20 ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 20, flatMana: 0 },
   { id: "body_armor", label: "Руна тела (+25 ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 25, flatMana: 0 },
+  { id: "body_armor_60", label: "Руна тела (+60 ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 60, flatMana: 0 },
+  { id: "greater_body_armor", label: "Большая руна тела (+75 ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 75, flatMana: 0 },
+  { id: "perfect_body_armor", label: "Идеальная руна тела (+90 ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 90, flatMana: 0 },
+  { id: "lesser_mind_armor", label: "Малая руна разума (+20 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 20 },
   { id: "mind_armor", label: "Руна разума (+25 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 25 },
-  { id: "chaos_core", label: "Ядро души (+7% хаоса)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 7, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "mind_armor_30", label: "Руна разума (+30 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 30 },
+  { id: "greater_mind_armor", label: "Большая руна разума (+40 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 40 },
+  { id: "perfect_mind_armor", label: "Идеальная руна разума (+50 маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 50 },
+  { id: "lesser_robust_armor", label: "Малая руна стойкости (+6 силы)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, strength: 6 },
+  { id: "robust_armor", label: "Руна стойкости (+9 силы)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, strength: 9 },
+  { id: "greater_robust_armor", label: "Большая руна стойкости (+12 силы)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, strength: 12 },
+  { id: "lesser_adept_armor", label: "Малая руна искусности (+6 ловкости)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, dexterity: 6 },
+  { id: "adept_armor", label: "Руна искусности (+9 ловкости)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, dexterity: 9 },
+  { id: "greater_adept_armor", label: "Большая руна искусности (+12 ловкости)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, dexterity: 12 },
+  { id: "lesser_resolve_armor", label: "Малая руна решимости (+6 интеллекта)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, intelligence: 6 },
+  { id: "resolve_armor", label: "Руна решимости (+9 интеллекта)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, intelligence: 9 },
+  { id: "greater_resolve_armor", label: "Большая руна решимости (+12 интеллекта)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0, intelligence: 12 },
+  { id: "rebirth_armor", label: "Руна возрождения (регенерация ХП)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "inspiration_armor", label: "Руна вдохновения (регенерация маны)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "vision_armor", label: "Руна зрения (заряды флаконов)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "stone_armor", label: "Каменная руна (порог оглушения)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
+  { id: "tempered_armor", label: "Закалённая руна (шипы)", fireRes: 0, coldRes: 0, lightningRes: 0, chaosRes: 0, incDefensePct: 0, flatLife: 0, flatMana: 0 },
 ];
 
 const PREVIEW_SKELETONS: Array<SkeletonCatalogEntry & { baseHit: number; baseSpeed: number; baseCrit: number }> = [

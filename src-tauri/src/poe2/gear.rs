@@ -386,7 +386,8 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
     };
     set_max_affixes(item.rarity, &mut item.affixes);
 
-    let mut detected_rune_lines: u32 = 0;
+    let mut detected_rune_slots: u32 = 0;
+    let mut rune_lines_raw: Vec<String> = Vec::new();
     let mut has_prop_armour = false;
     let mut has_prop_evasion = false;
     let mut has_prop_es = false;
@@ -503,12 +504,12 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
                 if clean_raw.is_empty() {
                     continue;
                 }
+                let clean = strip_roll_annotations(clean_raw);
                 if is_rune {
-                    detected_rune_lines += 1;
+                    rune_lines_raw.push(clean.clone());
                 }
                 item.mods.push(line.to_string());
 
-                let clean = strip_roll_annotations(clean_raw);
                 deferred_mods.push(clean);
             }
         }
@@ -524,10 +525,82 @@ pub fn parse_poe2_gear(raw: &str) -> Result<GearItem, ParseError> {
         );
     }
 
-    item.empty_sockets = item.sockets.saturating_sub(detected_rune_lines);
+    let mut extra_budget = item.sockets.saturating_sub(rune_lines_raw.len() as u32);
+    for rune_line in &rune_lines_raw {
+        let slots = estimate_armor_rune_slots(rune_line, extra_budget);
+        detected_rune_slots += slots;
+        extra_budget = extra_budget.saturating_sub(slots.saturating_sub(1));
+    }
+
+    item.empty_sockets = item.sockets.saturating_sub(detected_rune_slots);
     item.raw_text = Some(normalized);
 
     Ok(item)
+}
+
+/// Оценивает, сколько гнёзд заняла склеенная `(rune)` строка на броне (1, 2 или 3).
+fn estimate_armor_rune_slots(clean_mod: &str, extra_budget: u32) -> u32 {
+    if extra_budget == 0 {
+        return 1;
+    }
+    let Some(val) = extract_first_f64(clean_mod) else {
+        return 1;
+    };
+    let lower = clean_mod.to_lowercase();
+    let tiers: &[f64] = if lower.contains("all elemental resistances")
+        || lower.contains("ко всем сопротивлениям стихиям")
+    {
+        &[6.0]
+    } else if lower.contains("chaos resistance") || lower.contains("сопротивлению хаосу") {
+        &[7.0, 13.0]
+    } else if lower.contains("fire resistance")
+        || lower.contains("cold resistance")
+        || lower.contains("lightning resistance")
+        || lower.contains("сопротивлению огню")
+        || lower.contains("сопротивлению холоду")
+        || lower.contains("сопротивлению молнии")
+    {
+        &[10.0, 12.0, 14.0, 18.0, 22.0]
+    } else if lower.contains("armour, evasion and energy shield")
+        || lower.contains("брони, уклонения и энергетического щита")
+    {
+        &[14.0, 16.0, 18.0, 20.0]
+    } else if lower.contains("maximum life") || lower.contains("максимуму здоровья") {
+        &[20.0, 25.0, 60.0, 75.0, 90.0]
+    } else if lower.contains("maximum mana") || lower.contains("максимуму маны") {
+        &[20.0, 25.0, 30.0, 40.0, 50.0]
+    } else if lower.contains("strength")
+        || lower.contains("dexterity")
+        || lower.contains("intelligence")
+        || lower.contains("к силе")
+        || lower.contains("к ловкости")
+        || lower.contains("к интеллекту")
+    {
+        &[6.0, 9.0, 12.0]
+    } else {
+        return 1;
+    };
+
+    if tiers.iter().any(|t| (val - *t).abs() <= 0.1) {
+        return 1;
+    }
+
+    let max_k = (1 + extra_budget).min(3);
+    for k in 2..=max_k {
+        if tiers.iter().any(|t| (val - *t * (k as f64)).abs() <= 0.1) {
+            return k;
+        }
+    }
+    if extra_budget >= 1 {
+        for i in 0..tiers.len() {
+            for j in (i + 1)..tiers.len() {
+                if (val - (tiers[i] + tiers[j])).abs() <= 0.1 {
+                    return 2;
+                }
+            }
+        }
+    }
+    1
 }
 
 fn parse_multiline_requirements(section: &[&str], req: &mut ItemRequirements) {
@@ -816,6 +889,9 @@ fn apply_simulated_armor_runes(item: &GearItem, runes: &[ArmorRuneSpec]) -> Gear
         next.chaos_res += rune.chaos_res;
         next.life += rune.flat_life;
         next.mana += rune.flat_mana;
+        next.strength += rune.strength;
+        next.dexterity += rune.dexterity;
+        next.intelligence += rune.intelligence;
         inc_def += rune.inc_defense_pct;
     }
 
@@ -1410,5 +1486,26 @@ Level: 48
         // Локальная броня шлема уже учтена в свойстве `Броня: 317`, НЕ задваиваем!
         assert!((helmet.armour - 317.0).abs() < 1e-6);
         assert!((helmet.fire_res - 14.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn counts_two_identical_merged_armor_runes_as_two_occupied_sockets() {
+        let armour_text = "\
+Класс предмета: Нательные доспехи
+Редкость: Редкий
+Стена огня
+Латный доспех
+--------
+Броня: 450
+--------
+Гнёзда: S S
+--------
++24% к сопротивлению огню (rune)
++65 к максимуму здоровья
+";
+        let body = parse_poe2_gear(armour_text).expect("should parse body armour");
+        assert_eq!(body.sockets, 2);
+        assert_eq!(body.empty_sockets, 0);
+        assert!((body.fire_res - 24.0).abs() < 1e-6);
     }
 }

@@ -1,7 +1,8 @@
 use super::models::{
-    AffixCounts, CasterWeaponStats, DamageRange, DetectedRune, ParseError, Rarity, WeaponKind,
-    WeaponStats,
+    AffixCounts, CasterWeaponStats, DamageRange, DetectedRune, ParseError, Rarity, SocketableSpec,
+    WeaponKind, WeaponStats,
 };
+use super::runes::get_rune_catalog;
 
 /// Определяет вид оружия по `Item Class:` / `Класс предмета:` (EN и RU).
 pub fn detect_weapon_kind(item_class: &str) -> WeaponKind {
@@ -266,6 +267,7 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
                     if let Some(rune) = parse_rune_line(&clean_mod) {
                         stats.local_inc_phys_pct += rune.inc_phys_pct;
                         stats.local_inc_phys_from_runes_pct += rune.inc_phys_pct;
+                        stats.local_inc_aps_pct += rune.inc_aps_pct;
                         stats.detected_runes.push(rune);
                         continue;
                     }
@@ -325,6 +327,12 @@ pub fn parse_poe2_weapon(raw: &str) -> Result<WeaponStats, ParseError> {
             "Физический урон помечен (augmented), но локальный % increased Physical Damage не найден в модах. Если в оружии есть % физ. урона, укажи его вручную перед симуляцией Железных рун."
                 .to_string(),
         );
+    }
+
+    // PoE2 склеивает 2–3 одинаковые руны в одну `(rune)` строку (например 2×16% → 32% физ.
+    // или 2×1–20 → 2–40 молнии). Раскладываем склеенные строки по гнёздам через каталог рун.
+    if !stats.detected_runes.is_empty() {
+        stats.detected_runes = expand_merged_weapon_runes(&stats.detected_runes, stats.sockets);
     }
 
     Ok(stats)
@@ -606,8 +614,26 @@ fn parse_rune_line(clean_mod: &str) -> Option<DetectedRune> {
         return Some(rune);
     }
 
+    if let Some(pct) = parse_local_inc_aps_pct(clean_mod) {
+        rune.inc_aps_pct = pct;
+        return Some(rune);
+    }
+    if lower.contains("increased skill speed")
+        || lower.contains("повышение скорости умений")
+        || lower.contains("увеличение скорости умений")
+    {
+        if let Some(pct) = extract_first_f64(clean_mod) {
+            rune.inc_aps_pct = pct;
+            return Some(rune);
+        }
+    }
+
     if lower.starts_with("adds ") || lower.starts_with("добавляет ") {
         if let Some(range) = parse_flat_damage_mod(clean_mod) {
+            if lower.contains("physical damage") || lower.contains("физического урона") {
+                rune.flat_phys = range;
+                return Some(rune);
+            }
             if lower.contains("fire damage") || lower.contains("урона от огня") {
                 rune.fire = range;
                 return Some(rune);
@@ -628,6 +654,172 @@ fn parse_rune_line(clean_mod: &str) -> Option<DetectedRune> {
     }
 
     Some(rune)
+}
+
+fn f_eq(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 0.05
+}
+
+fn range_eq(a: DamageRange, b: DamageRange) -> bool {
+    f_eq(a.min, b.min) && f_eq(a.max, b.max)
+}
+
+fn rune_has_combat_stats(r: &DetectedRune) -> bool {
+    r.inc_phys_pct > 0.05
+        || r.inc_aps_pct > 0.05
+        || !r.flat_phys.is_zero()
+        || !r.fire.is_zero()
+        || !r.cold.is_zero()
+        || !r.lightning.is_zero()
+        || !r.chaos.is_zero()
+}
+
+fn spec_has_combat_stats(s: &SocketableSpec) -> bool {
+    s.inc_phys_pct > 0.05
+        || s.inc_aps_pct > 0.05
+        || !s.flat_phys.is_zero()
+        || !s.flat_fire.is_zero()
+        || !s.flat_cold.is_zero()
+        || !s.flat_lightning.is_zero()
+        || !s.flat_chaos.is_zero()
+}
+
+fn matches_scaled_spec(rune: &DetectedRune, spec: &SocketableSpec, k: f64) -> bool {
+    f_eq(rune.inc_phys_pct, spec.inc_phys_pct * k)
+        && f_eq(rune.inc_aps_pct, spec.inc_aps_pct * k)
+        && range_eq(rune.flat_phys, spec.flat_phys.scaled(k))
+        && range_eq(rune.fire, spec.flat_fire.scaled(k))
+        && range_eq(rune.cold, spec.flat_cold.scaled(k))
+        && range_eq(rune.lightning, spec.flat_lightning.scaled(k))
+        && range_eq(rune.chaos, spec.flat_chaos.scaled(k))
+}
+
+fn matches_pair_specs(rune: &DetectedRune, a: &SocketableSpec, b: &SocketableSpec) -> bool {
+    f_eq(rune.inc_phys_pct, a.inc_phys_pct + b.inc_phys_pct)
+        && f_eq(rune.inc_aps_pct, a.inc_aps_pct + b.inc_aps_pct)
+        && range_eq(rune.flat_phys, a.flat_phys.add(&b.flat_phys))
+        && range_eq(rune.fire, a.flat_fire.add(&b.flat_fire))
+        && range_eq(rune.cold, a.flat_cold.add(&b.flat_cold))
+        && range_eq(rune.lightning, a.flat_lightning.add(&b.flat_lightning))
+        && range_eq(rune.chaos, a.flat_chaos.add(&b.flat_chaos))
+}
+
+fn detected_from_spec(spec: &SocketableSpec) -> DetectedRune {
+    DetectedRune {
+        description: spec.label.clone(),
+        inc_phys_pct: spec.inc_phys_pct,
+        flat_phys: spec.flat_phys,
+        fire: spec.flat_fire,
+        cold: spec.flat_cold,
+        lightning: spec.flat_lightning,
+        chaos: spec.flat_chaos,
+        inc_aps_pct: spec.inc_aps_pct,
+    }
+}
+
+/// Раскладывает склеенные игрой одинаковые `(rune)` строки в отдельные гнёзда.
+fn expand_merged_weapon_runes(raw: &[DetectedRune], total_sockets: u32) -> Vec<DetectedRune> {
+    let catalog: Vec<SocketableSpec> = get_rune_catalog()
+        .into_iter()
+        .filter(|s| s.id != "empty" && spec_has_combat_stats(s))
+        .collect();
+
+    let mut extra_slots = if total_sockets > 0 {
+        total_sockets.saturating_sub(raw.len() as u32)
+    } else {
+        3
+    };
+
+    let mut out = Vec::with_capacity(raw.len() + extra_slots as usize);
+
+    for rune in raw {
+        if !rune_has_combat_stats(rune) {
+            let lower = rune.description.to_lowercase();
+            let is_attr = lower.contains("strength")
+                || lower.contains("dexterity")
+                || lower.contains("intelligence")
+                || lower.contains("к силе")
+                || lower.contains("к ловкости")
+                || lower.contains("к интеллекту");
+            if is_attr && extra_slots > 0 {
+                if let Some(val) = extract_first_f64(&rune.description) {
+                    let single_tiers = [6.0, 9.0, 12.0];
+                    let is_single = single_tiers.iter().any(|t| f_eq(val, *t));
+                    if !is_single {
+                        let max_k = (1 + extra_slots).min(4);
+                        if let Some((k, tier)) = (2..=max_k).find_map(|k| {
+                            single_tiers
+                                .iter()
+                                .find(|t| f_eq(val, *t * (k as f64)))
+                                .map(|t| (k, *t))
+                        }) {
+                            let one_desc = rune.description.replacen(
+                                &format!("{}", val.round() as i64),
+                                &format!("{}", tier.round() as i64),
+                                1,
+                            );
+                            for _ in 0..k {
+                                out.push(DetectedRune {
+                                    description: one_desc.clone(),
+                                    ..DetectedRune::default()
+                                });
+                            }
+                            extra_slots = extra_slots.saturating_sub(k - 1);
+                            continue;
+                        }
+                    }
+                }
+            }
+            out.push(rune.clone());
+            continue;
+        }
+
+        // 1. Точное совпадение с одной руной из каталога — не раскладываем.
+        if catalog.iter().any(|s| matches_scaled_spec(rune, s, 1.0)) {
+            out.push(rune.clone());
+            continue;
+        }
+
+        // 2. Кратность k = 2..=max_k одной и той же руны (самый частый случай в PoE2!).
+        let max_k = (1 + extra_slots).min(4);
+        if max_k >= 2 {
+            if let Some((k, spec)) = (2..=max_k).find_map(|k| {
+                catalog
+                    .iter()
+                    .find(|s| matches_scaled_spec(rune, s, k as f64))
+                    .map(|s| (k, s))
+            }) {
+                for _ in 0..k {
+                    out.push(detected_from_spec(spec));
+                }
+                extra_slots = extra_slots.saturating_sub(k - 1);
+                continue;
+            }
+        }
+
+        // 3. Сумма двух разных тиров одного типа (например 16% + 18% = 34% физ.).
+        if extra_slots >= 1 {
+            let mut found_pair = None;
+            'outer: for i in 0..catalog.len() {
+                for j in (i + 1)..catalog.len() {
+                    if matches_pair_specs(rune, &catalog[i], &catalog[j]) {
+                        found_pair = Some((&catalog[i], &catalog[j]));
+                        break 'outer;
+                    }
+                }
+            }
+            if let Some((a, b)) = found_pair {
+                out.push(detected_from_spec(a));
+                out.push(detected_from_spec(b));
+                extra_slots = extra_slots.saturating_sub(1);
+                continue;
+            }
+        }
+
+        out.push(rune.clone());
+    }
+
+    out
 }
 
 pub(crate) fn set_max_affixes(rarity: Rarity, affixes: &mut AffixCounts) {
@@ -1337,5 +1529,65 @@ Gain 15% of Damage as Extra Cold Damage
         assert!((stats.caster.inc_spell_damage_pct - 60.0).abs() < 1e-6);
         assert!((stats.caster.inc_spell_crit_chance_pct - 25.0).abs() < 1e-6);
         assert!((stats.caster.extra_cold_pct - 15.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn expands_two_identical_merged_weapon_runes() {
+        let iron_bow = "\
+Класс предмета: Луки
+Редкость: Редкий
+Испытательный лук
+Длинный лук
+--------
+Физический урон: 80-150 (augmented)
+Атак в секунду: 1.30
+--------
+Гнёзда: S S
+--------
+32% увеличение физического урона (rune)
+60% увеличение физического урона
+";
+        let stats = parse_poe2_weapon(iron_bow).expect("parse bow with 2 iron runes");
+        assert_eq!(stats.detected_runes.len(), 2);
+        assert!((stats.detected_runes[0].inc_phys_pct - 16.0).abs() < 1e-6);
+        assert!((stats.detected_runes[1].inc_phys_pct - 16.0).abs() < 1e-6);
+        assert!((stats.local_inc_phys_from_runes_pct - 32.0).abs() < 1e-6);
+
+        let storm_bow = "\
+Класс предмета: Луки
+Редкость: Редкий
+Грозовой лук
+Длинный лук
+--------
+Физический урон: 40-80
+Урон от молнии: 2-40 (augmented)
+Атак в секунду: 1.25
+--------
+Гнёзда: S S
+--------
+Добавляет от 2 до 40 урона от молнии (rune)
+";
+        let storm = parse_poe2_weapon(storm_bow).expect("parse bow with 2 storm runes");
+        assert_eq!(storm.detected_runes.len(), 2);
+        assert_eq!(storm.detected_runes[0].lightning, DamageRange::new(1.0, 20.0));
+        assert_eq!(storm.detected_runes[1].lightning, DamageRange::new(1.0, 20.0));
+
+        let tempered = "\
+Item Class: Bows
+Rarity: Rare
+Tempered Bow
+Longbow
+--------
+Physical Damage: 50-100 (augmented)
+Attacks per Second: 1.20
+--------
+Sockets: S S
+--------
+Adds 12 to 18 Physical Damage (rune)
+";
+        let t_stats = parse_poe2_weapon(tempered).expect("parse 2 tempered runes");
+        assert_eq!(t_stats.detected_runes.len(), 2);
+        assert_eq!(t_stats.detected_runes[0].flat_phys, DamageRange::new(6.0, 9.0));
+        assert_eq!(t_stats.detected_runes[1].flat_phys, DamageRange::new(6.0, 9.0));
     }
 }

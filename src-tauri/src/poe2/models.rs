@@ -69,10 +69,14 @@ impl DamageRange {
 pub struct DetectedRune {
     pub description: String,
     pub inc_phys_pct: f64,
+    #[serde(default)]
+    pub flat_phys: DamageRange,
     pub fire: DamageRange,
     pub cold: DamageRange,
     pub lightning: DamageRange,
     pub chaos: DamageRange,
+    #[serde(default)]
+    pub inc_aps_pct: f64,
 }
 
 /// Счётчик префиксов и суффиксов из расширенного описания `Ctrl+Alt+C`.
@@ -250,6 +254,12 @@ pub struct ArmorRuneSpec {
     pub inc_defense_pct: f64,
     pub flat_life: f64,
     pub flat_mana: f64,
+    #[serde(default)]
+    pub strength: f64,
+    #[serde(default)]
+    pub dexterity: f64,
+    #[serde(default)]
+    pub intelligence: f64,
 }
 
 /// Суммарные атакующие бонусы с колчана, колец, перчаток и амулета.

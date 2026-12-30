@@ -8,10 +8,12 @@ export interface DamageRange {
 export interface DetectedRune {
   description: string;
   incPhysPct: number;
+  flatPhys?: DamageRange;
   fire: DamageRange;
   cold: DamageRange;
   lightning: DamageRange;
   chaos: DamageRange;
+  incApsPct?: number;
 }
 
 export interface AffixCounts {
@@ -187,6 +189,9 @@ export interface ArmorRuneSpec {
   incDefensePct: number;
   flatLife: number;
   flatMana: number;
+  strength?: number;
+  dexterity?: number;
+  intelligence?: number;
 }
 
 export interface CombinedDpsResult {
