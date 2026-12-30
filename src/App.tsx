@@ -371,7 +371,7 @@ export function App() {
   const [overlayMode, setOverlayModeState] = useState(false);
   const [overlayTipDismissed, setOverlayTipDismissed] = useState(false);
   const [hotkey, setHotkey] = useState("Alt+D");
-  const [appVersion, setAppVersion] = useState("0.3.0");
+  const [appVersion, setAppVersion] = useState("0.3.1");
   const [whatsNew, setWhatsNew] = useState<{
     currentVersion: string;
     previousVersion: string | null;
@@ -491,7 +491,7 @@ export function App() {
       setCompactModeState(settings.compactMode ?? false);
       setOverlayModeState(settings.overlayMode ?? false);
       setHotkey(settings.hotkey ?? "Alt+D");
-      const resolvedVersion = settings.appVersion || "0.3.0";
+      const resolvedVersion = settings.appVersion || "0.3.1";
       setAppVersion(resolvedVersion);
       if (!whatsNewCheckedRef.current) {
         whatsNewCheckedRef.current = true;

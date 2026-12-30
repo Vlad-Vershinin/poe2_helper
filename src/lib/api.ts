@@ -336,11 +336,11 @@ export async function getAppSettings(): Promise<AppSettings> {
     compactMode: false,
     overlayMode: false,
     hotkey: "Alt+D",
-    appVersion: "0.3.0",
+    appVersion: "0.3.1",
   };
 }
 
-const PREVIEW_CURRENT_VERSION = "0.3.0";
+const PREVIEW_CURRENT_VERSION = "0.3.1";
 const GITHUB_LATEST_RELEASE_URL =
   "https://api.github.com/repos/Vlad-Vershinin/poe2_helper/releases/latest";
 
